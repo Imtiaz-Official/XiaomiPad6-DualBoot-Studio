@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, ArrowRight, Gauge } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Gauge } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
 import { GptTableModal } from "./components/GptTableModal";
@@ -120,7 +120,7 @@ export function App() {
   });
 
   const [logs, setLogs] = useState<LogEvent[]>([]);
-  const [consoleVisible, setConsoleVisible] = useState(true);
+  const [consoleVisible, setConsoleVisible] = useState(false);
   const [progress, setProgress] = useState<ProgressEvent>({
     percent: 0,
     message: "Ready.",
@@ -615,11 +615,18 @@ export function App() {
               />
             </div>
 
-            <div className="px-6 py-2.5 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3 min-w-0 text-xs tabular-nums">
+            <div className="px-5 py-2 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5 min-w-0 text-xs tabular-nums">
+                {progress.percent >= 100 && !progress.message.startsWith("Error:") && (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                )}
                 <span
                   className={`truncate ${
-                    progress.message.startsWith("Error:") ? "text-[#FCA5A5]" : "text-[#9CA3AF]"
+                    progress.message.startsWith("Error:")
+                      ? "text-[#FCA5A5]"
+                      : progress.percent >= 100
+                      ? "text-[#D1D5DB]"
+                      : "text-[#9CA3AF]"
                   }`}
                 >
                   {progress.message}
@@ -637,8 +644,10 @@ export function App() {
                 )}
                 {progress.percent > 0 && (
                   <span
-                    className={`text-[11px] font-mono font-medium shrink-0 ${
-                      progress.percent >= 100 ? "text-emerald-400" : "text-[#F3F4F6]"
+                    className={`px-1.5 py-0.5 leading-none rounded text-[10.5px] font-mono font-medium shrink-0 ${
+                      progress.percent >= 100
+                        ? "bg-[#2EA043]/15 text-emerald-400"
+                        : "bg-[#2F81F7]/15 text-[#93C5FD]"
                     }`}
                   >
                     {Math.round(progress.percent)}%
@@ -650,7 +659,7 @@ export function App() {
                 <button
                   onClick={() => navigateStep(step - 1)}
                   disabled={step === 0}
-                  className="px-3 py-1.5 rounded-lg bg-[#161922] hover:bg-[#1D212D] border border-[#222630] text-xs font-medium text-[#F3F4F6] inline-flex items-center gap-1.5 transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                  className="px-3 py-1 rounded-lg bg-[#161922] hover:bg-[#1D212D] border border-[#222630] text-xs font-medium text-[#F3F4F6] inline-flex items-center gap-1.5 transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   Back
@@ -658,7 +667,7 @@ export function App() {
                 <button
                   onClick={() => navigateStep(step + 1)}
                   disabled={step === STEPS.length - 1}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                  className="px-3.5 py-1 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 >
                   Continue
                   <ArrowRight className="w-3.5 h-3.5" />

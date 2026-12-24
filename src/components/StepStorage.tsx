@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Lock, TableProperties } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Lock, Minus, Plus, TableProperties, Unlock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ProbeInfo, RepartitionPlan } from "../types";
 import { StudioCheckbox } from "./StudioControls";
@@ -70,7 +70,7 @@ export function StepStorage({
   const fedoraPct = Math.max(0, 100 - androidPct - espPct);
   const sliderPct =
     clampedMax > 24 ? Math.max(0, Math.min(100, ((clampedFedora - 24) / (clampedMax - 24)) * 100)) : 0;
-  const isCustomPreset = ![48, 64, 96, 128].includes(clampedFedora);
+  const isCustomPreset = ![32, 48, 64, 96, 128].includes(clampedFedora);
   const confirmReady = confirmText.trim() === "REPARTITION";
   const repartGuardReason = !probe
     ? "Probe tablet in Step 2 first"
@@ -223,14 +223,24 @@ export function StepStorage({
               className="pipa-range flex-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             />
             <div className="flex items-center gap-1.5 shrink-0">
-              <span className="text-[11px] text-[#6B7280] select-none hidden sm:inline">Custom:</span>
+              <span className="text-[11px] text-[#6B7280] select-none hidden sm:inline">Size:</span>
               <div
-                className={`flex items-center rounded-lg px-2.5 py-1 border transition-all focus-within:border-[#2F81F7] focus-within:ring-1 focus-within:ring-[#2F81F7]/40 ${
+                className={`inline-flex items-center rounded-lg border transition-all focus-within:border-[#2F81F7] focus-within:ring-1 focus-within:ring-[#2F81F7]/40 overflow-hidden ${
                   isCustomPreset && !skipRepart
                     ? "bg-[#2F81F7]/10 border-[#2F81F7]/50"
                     : "bg-[#090C11] border-[#343C4D] hover:border-[#4B5563]"
                 }`}
               >
+                <button
+                  type="button"
+                  disabled={skipRepart || clampedFedora <= 24}
+                  onClick={() => onChangeFedoraGib(Math.max(24, clampedFedora - 1))}
+                  title="Decrease by 1 GiB"
+                  aria-label="Decrease Linux size by 1 GiB"
+                  className="px-1.5 py-1 text-[#9CA3AF] hover:text-[#F3F4F6] hover:bg-[#191D26] transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -256,16 +266,26 @@ export function StepStorage({
                       (e.target as HTMLInputElement).blur();
                     }
                   }}
-                  className="w-11 bg-transparent text-center font-mono text-xs font-semibold text-[#F3F4F6] focus:outline-none tabular-nums cursor-text disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="w-10 bg-transparent text-center font-mono text-xs font-semibold text-[#F3F4F6] focus:outline-none tabular-nums cursor-text py-1 disabled:opacity-40 disabled:cursor-not-allowed"
                 />
+                <button
+                  type="button"
+                  disabled={skipRepart || clampedFedora >= clampedMax}
+                  onClick={() => onChangeFedoraGib(Math.min(clampedMax, clampedFedora + 1))}
+                  title="Increase by 1 GiB"
+                  aria-label="Increase Linux size by 1 GiB"
+                  className="px-1.5 py-1 text-[#9CA3AF] hover:text-[#F3F4F6] hover:bg-[#191D26] transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
               </div>
               <span className="text-xs font-mono text-[#9CA3AF] select-none">GiB</span>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              {[48, 64, 96, 128].map((sz) => (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[32, 48, 64, 96, 128].map((sz) => (
                 <button
                   key={sz}
                   disabled={skipRepart || sz > maxFedoraGib}
@@ -280,7 +300,7 @@ export function StepStorage({
                 </button>
               ))}
               {!skipRepart && clampedFedora < 32 && (
-                <span className="text-[11px] text-amber-400/90 ml-2">
+                <span className="text-[11px] text-amber-400/90 ml-1.5">
                   Tight for GNOME + apps (48G+ recommended)
                 </span>
               )}
@@ -372,7 +392,11 @@ export function StepStorage({
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-xs text-[#9CA3AF] flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-[#F87171]" />
+                {confirmReady ? (
+                  <Unlock className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 text-[#F87171]" />
+                )}
                 Type <span className="font-mono text-[#FCA5A5] font-semibold">REPARTITION</span>:
               </span>
               <input
@@ -384,10 +408,10 @@ export function StepStorage({
                     onExecuteRepartition(confirmText);
                   }
                 }}
-                placeholder="REPARTITION"
-                className={`w-40 rounded-lg px-3 py-1.5 text-xs font-mono bg-[#0D0F13] border text-[#F3F4F6] placeholder:text-[#525866] focus:outline-none transition-colors ${
+                placeholder="Enter REPARTITION"
+                className={`w-40 rounded-lg px-3 py-1.5 text-xs font-mono bg-[#0D0F13] border text-[#F3F4F6] placeholder:text-[#4B5563] focus:outline-none transition-colors ${
                   confirmReady
-                    ? "border-[#EF4444] ring-1 ring-[#EF4444]/30"
+                    ? "border-[#2EA043] ring-1 ring-[#2EA043]/30"
                     : "border-[#4A1D24] focus:border-[#EF4444]"
                 }`}
               />
