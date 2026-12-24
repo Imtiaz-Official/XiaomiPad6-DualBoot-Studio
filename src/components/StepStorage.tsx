@@ -198,32 +198,36 @@ export function StepStorage({
               onChange={(e) => onChangeFedoraGib(Number(e.target.value))}
               className="pipa-range flex-1 disabled:opacity-40"
             />
-            <div className="flex items-center rounded-lg bg-[#0D0F13] border border-[#262B36] focus-within:border-[#2F81F7] px-2.5 py-1 shrink-0 transition-colors">
-              <input
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                aria-label="Custom Linux Partition Size in GiB"
-                disabled={skipRepart}
-                value={sizeInput}
-                onChange={(e) => {
-                  const digits = e.target.value.replace(/[^0-9]/g, "");
-                  setSizeInput(digits);
-                  const n = Number(digits);
-                  if (digits && n >= 24 && n <= clampedMax) {
-                    onChangeFedoraGib(n);
-                  }
-                }}
-                onBlur={commitSizeInput}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    commitSizeInput();
-                    (e.target as HTMLInputElement).blur();
-                  }
-                }}
-                className="w-10 bg-transparent text-right font-mono text-xs font-medium text-[#F3F4F6] focus:outline-none tabular-nums disabled:opacity-40"
-              />
-              <span className="ml-1 text-[11px] font-mono text-[#6B7280] select-none">GiB</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="text-[11px] text-[#6B7280] select-none hidden sm:inline">Custom:</span>
+              <div className="flex items-center rounded-lg bg-[#090C11] border border-[#343C4D] hover:border-[#4B5563] focus-within:border-[#2F81F7] focus-within:ring-1 focus-within:ring-[#2F81F7]/40 px-2.5 py-1 transition-all">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  title="Type any custom Linux size in GiB (24+)"
+                  aria-label="Custom Linux Partition Size in GiB"
+                  disabled={skipRepart}
+                  value={sizeInput}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/[^0-9]/g, "");
+                    setSizeInput(digits);
+                    const n = Number(digits);
+                    if (digits && n >= 24 && n <= clampedMax) {
+                      onChangeFedoraGib(n);
+                    }
+                  }}
+                  onBlur={commitSizeInput}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      commitSizeInput();
+                      (e.target as HTMLInputElement).blur();
+                    }
+                  }}
+                  className="w-11 bg-transparent text-center font-mono text-xs font-semibold text-[#F3F4F6] focus:outline-none tabular-nums cursor-text disabled:opacity-40"
+                />
+              </div>
+              <span className="text-xs font-mono text-[#9CA3AF] select-none">GiB</span>
             </div>
           </div>
 
