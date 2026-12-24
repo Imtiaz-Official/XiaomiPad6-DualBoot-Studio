@@ -128,8 +128,7 @@ export function App() {
     etaSecs: null,
   });
 
-  const lastModeRef = useRef<string | null>(null);
-  const noneStreakRef = useRef(0);
+  const lastTransportKeyRef = useRef<string | null>(null);
   const pollBusyRef = useRef(false);
 
   const pushLog = useCallback((level: string, msg: string) => {
@@ -138,13 +137,37 @@ export function App() {
     setLogs((prev) => [...prev.slice(-299), { level, message: msg, timestamp: ts }]);
   }, []);
 
-  // Listen to Rust live events + initialize timezone & local files
+  const applySnapshot = useCallback(
+    (snap: DeviceSnapshot, forceLog = false) => {
+      const transportKey = `${snap.mode}|${snap.adbSerial}|${snap.fastbootSerial}|${snap.serialPort}`;
+      if (
+        forceLog ||
+        (lastTransportKeyRef.current !== null && lastTransportKeyRef.current !== transportKey)
+      ) {
+        const lvl =
+          snap.mode === "adb" || snap.mode === "fastboot" || snap.mode === "installer"
+            ? "OK"
+            : snap.mode === "wrong_device"
+            ? "ERR"
+            : "INFO";
+        pushLog(lvl, `USB Detection: ${snap.headline} — ${snap.detail}`);
+      }
+      lastTransportKeyRef.current = transportKey;
+      setSnapshot(snap);
+    },
+    [pushLog]
+  );
+
+  // Subscribe to Rust push events (logs, progress, and instant USB snapshots)
   useEffect(() => {
     const unlistenLog = listen<LogEvent>("pipa://log", (ev) => {
       setLogs((prev) => [...prev.slice(-299), ev.payload]);
     });
     const unlistenProg = listen<ProgressEvent>("pipa://progress", (ev) => {
       setProgress(ev.payload);
+    });
+    const unlistenSnap = listen<DeviceSnapshot>("pipa://snapshot", (ev) => {
+      applySnapshot(ev.payload, false);
     });
 
     invoke<string>("get_pc_timezone").then((tz) => {
@@ -156,44 +179,26 @@ export function App() {
     return () => {
       unlistenLog.then((f) => f());
       unlistenProg.then((f) => f());
+      unlistenSnap.then((f) => f());
     };
-  }, []);
+  }, [applySnapshot]);
 
-  // Live USB device polling every 2.2s with debounce against transient reconnect glitches
   const pollDevice = useCallback(
     async (manual = false) => {
       if (pollBusyRef.current || busy) return;
       pollBusyRef.current = true;
       try {
         const snap = await invoke<DeviceSnapshot>("get_device_snapshot");
-        if (snap.mode === "none" && !manual && lastModeRef.current && lastModeRef.current !== "none") {
-          noneStreakRef.current += 1;
-          if (noneStreakRef.current < 2) return;
-        } else {
-          noneStreakRef.current = 0;
-        }
-        if (manual || (lastModeRef.current !== null && lastModeRef.current !== snap.mode)) {
-          const lvl =
-            snap.mode === "adb" || snap.mode === "fastboot" || snap.mode === "installer"
-              ? "OK"
-              : snap.mode === "wrong_device"
-              ? "ERR"
-              : "INFO";
-          pushLog(lvl, `USB Detection: ${snap.headline} — ${snap.detail}`);
-        }
-        lastModeRef.current = snap.mode;
-        setSnapshot(snap);
+        applySnapshot(snap, manual);
       } finally {
         pollBusyRef.current = false;
       }
     },
-    [busy, pushLog]
+    [applySnapshot, busy]
   );
 
   useEffect(() => {
     pollDevice(false);
-    const id = setInterval(() => pollDevice(false), 2200);
-    return () => clearInterval(id);
   }, [pollDevice]);
 
   // Recompute LBA plan whenever probe/size/esp changes

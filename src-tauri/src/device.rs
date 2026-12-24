@@ -7,6 +7,8 @@ use crate::serial::{discover_serial_ports, PipaAgentClient};
 use regex::Regex;
 use std::collections::HashMap;
 use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
@@ -85,6 +87,79 @@ pub struct ToolRunner {
     pub fastboot: Option<String>,
 }
 
+pub struct DevicePollCache {
+    pub fb_cache: HashMap<String, (String, String, Option<bool>)>,
+    pub adb_cache: HashMap<String, (Option<u8>, Option<String>, Instant)>,
+    pub driver_warn: Option<(String, Instant)>,
+}
+
+impl Default for DevicePollCache {
+    fn default() -> Self {
+        Self {
+            fb_cache: HashMap::new(),
+            adb_cache: HashMap::new(),
+            driver_warn: None,
+        }
+    }
+}
+
+fn parse_adb_devices_l_output(text: &str) -> Vec<HashMap<String, String>> {
+    let mut devs = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('*')
+            || trimmed.eq_ignore_ascii_case("List of devices attached")
+        {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split_whitespace().collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let mut m = HashMap::new();
+        m.insert("serial".into(), parts[0].into());
+        m.insert("state".into(), parts[1].into());
+        for tok in &parts[2..] {
+            if let Some((k, v)) = tok.split_once(':') {
+                m.insert(k.to_string(), v.to_string());
+            }
+        }
+        devs.push(m);
+    }
+    devs
+}
+
+/// Queries the local ADB server TCP socket (`127.0.0.1:5037`) directly (<1 ms),
+/// avoiding spawning `adb.exe` on every poll cycle.
+pub fn query_adb_server_tcp(service: &str, timeout_ms: u64) -> Option<String> {
+    let addr: SocketAddr = ([127, 0, 0, 1], 5037).into();
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms)).ok()?;
+    let io_to = Some(Duration::from_millis(timeout_ms));
+    let _ = stream.set_read_timeout(io_to);
+    let _ = stream.set_write_timeout(io_to);
+
+    let req = format!("{:04x}{}", service.len(), service);
+    stream.write_all(req.as_bytes()).ok()?;
+
+    let mut status = [0u8; 4];
+    stream.read_exact(&mut status).ok()?;
+    if &status != b"OKAY" {
+        return None;
+    }
+
+    let mut len_hex = [0u8; 4];
+    stream.read_exact(&mut len_hex).ok()?;
+    let len_str = std::str::from_utf8(&len_hex).ok()?;
+    let payload_len = usize::from_str_radix(len_str, 16).ok()?;
+    if payload_len > 1024 * 1024 {
+        return None;
+    }
+    let mut buf = vec![0u8; payload_len];
+    stream.read_exact(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).to_string())
+}
+
 impl ToolRunner {
     pub fn new(work_dir: PathBuf) -> Self {
         let mut s = Self {
@@ -94,6 +169,22 @@ impl ToolRunner {
         };
         s.refresh_tools();
         s
+    }
+
+    pub fn with_cached_tools(
+        work_dir: PathBuf,
+        adb: Option<String>,
+        fastboot: Option<String>,
+    ) -> Self {
+        if adb.is_some() && fastboot.is_some() {
+            Self {
+                work_dir,
+                adb,
+                fastboot,
+            }
+        } else {
+            Self::new(work_dir)
+        }
     }
 
     pub fn refresh_tools(&mut self) -> (Option<String>, Option<String>) {
@@ -184,6 +275,9 @@ impl ToolRunner {
     }
 
     pub fn adb_devices_detailed(&self) -> Vec<HashMap<String, String>> {
+        if let Some(body) = query_adb_server_tcp("host:devices-l", 150) {
+            return parse_adb_devices_l_output(&body);
+        }
         let Some(adb) = &self.adb else {
             return Vec::new();
         };
@@ -191,27 +285,7 @@ impl ToolRunner {
             return Vec::new();
         };
         let stdout = String::from_utf8_lossy(&out.stdout);
-        let mut devs = Vec::new();
-        for line in stdout.lines().skip(1) {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('*') {
-                continue;
-            }
-            let parts: Vec<&str> = trimmed.split_whitespace().collect();
-            if parts.len() < 2 {
-                continue;
-            }
-            let mut m = HashMap::new();
-            m.insert("serial".into(), parts[0].into());
-            m.insert("state".into(), parts[1].into());
-            for tok in &parts[2..] {
-                if let Some((k, v)) = tok.split_once(':') {
-                    m.insert(k.to_string(), v.to_string());
-                }
-            }
-            devs.push(m);
-        }
-        devs
+        parse_adb_devices_l_output(&stdout)
     }
 
     pub fn adb_devices(&self) -> Vec<String> {
@@ -222,19 +296,38 @@ impl ToolRunner {
             .collect()
     }
 
-    pub fn adb_battery_pct(&self) -> Option<u8> {
-        let adb = self.adb.as_ref()?;
-        let out = run_hidden(adb, &["shell", "dumpsys", "battery"]).ok()?;
+    /// Reads both `ro.boot.slot_suffix` and battery level in a single `adb shell` call.
+    pub fn adb_slot_and_battery(&self) -> (Option<String>, Option<u8>) {
+        let Some(adb) = self.adb.as_ref() else {
+            return (None, None);
+        };
+        let Ok(out) = run_hidden(
+            adb,
+            &["shell", "echo PIPA_SLOT=$(getprop ro.boot.slot_suffix); dumpsys battery"],
+        ) else {
+            return (None, None);
+        };
         let txt = String::from_utf8_lossy(&out.stdout);
+        let mut slot = None;
+        let mut battery = None;
         for line in txt.lines() {
             let t = line.trim();
-            if let Some(rest) = t.strip_prefix("level:") {
+            if let Some(rest) = t.strip_prefix("PIPA_SLOT=") {
+                let norm = rest.trim().trim_start_matches('_').to_ascii_lowercase();
+                if norm == "a" || norm == "b" {
+                    slot = Some(norm);
+                }
+            } else if let Some(rest) = t.strip_prefix("level:") {
                 if let Ok(v) = rest.trim().parse::<u8>() {
-                    return Some(v);
+                    battery = Some(v);
                 }
             }
         }
-        None
+        (slot, battery)
+    }
+
+    pub fn adb_battery_pct(&self) -> Option<u8> {
+        self.adb_slot_and_battery().1
     }
 
     pub fn adb_slot_suffix(&self) -> Option<String> {
@@ -332,6 +425,19 @@ impl ToolRunner {
         fb_cache: &mut HashMap<String, (String, String, Option<bool>)>,
     ) -> DeviceSnapshot {
         self.refresh_tools();
+        let mut cache = DevicePollCache {
+            fb_cache: std::mem::take(fb_cache),
+            ..Default::default()
+        };
+        let snap = self.detect_snapshot_fast(&mut cache);
+        *fb_cache = cache.fb_cache;
+        snap
+    }
+
+    pub fn detect_snapshot_fast(&mut self, cache: &mut DevicePollCache) -> DeviceSnapshot {
+        if self.adb.is_none() || self.fastboot.is_none() {
+            self.refresh_tools();
+        }
         let (def_android, def_linux, def_source) = resolve_slots_from_signals(None, None, None, None);
         let mut snap = DeviceSnapshot {
             mode: "none".into(),
@@ -347,24 +453,43 @@ impl ToolRunner {
             ..Default::default()
         };
 
-        let ports = discover_serial_ports(false);
+        // Run serial registry check, Fastboot probe, and ADB TCP/CLI query in parallel.
+        let (ports, fb, adb_all) = std::thread::scope(|s| {
+            let h_ports = s.spawn(|| discover_serial_ports(false));
+            let h_fb = s.spawn(|| self.fastboot_devices());
+            let h_adb = s.spawn(|| self.adb_devices_detailed());
+            (
+                h_ports.join().unwrap_or_default(),
+                h_fb.join().unwrap_or_default(),
+                h_adb.join().unwrap_or_default(),
+            )
+        });
+
         if let Some(p) = ports.first() {
             snap.serial_port = p.clone();
         }
 
-        let fb = self.fastboot_devices();
-        let adb_all = self.adb_devices_detailed();
+        // Evict stale Fastboot / ADB entries immediately on disconnect so reconnections stay fresh.
+        cache.fb_cache.retain(|k, _| fb.contains(k));
+        let active_adb_serials: Vec<&str> = adb_all
+            .iter()
+            .filter(|d| d.get("state").map(|s| s == "device").unwrap_or(false))
+            .filter_map(|d| d.get("serial").map(|s| s.as_str()))
+            .collect();
+        cache
+            .adb_cache
+            .retain(|k, _| active_adb_serials.contains(&k.as_str()));
 
         if let Some(ser) = fb.first() {
             snap.fastboot_serial = ser.clone();
-            let (prod, slot, unlocked) = if let Some(cached) = fb_cache.get(ser) {
+            let (prod, slot, unlocked) = if let Some(cached) = cache.fb_cache.get(ser) {
                 cached.clone()
             } else {
                 let p = self.fastboot_getvar("product");
                 let s = self.fastboot_getvar("current-slot");
                 let u = parse_fastboot_bool(&self.fastboot_getvar("unlocked"));
                 if !p.is_empty() {
-                    fb_cache.insert(ser.clone(), (p.clone(), s.clone(), u));
+                    cache.fb_cache.insert(ser.clone(), (p.clone(), s.clone(), u));
                 }
                 (p, s, u)
             };
@@ -436,8 +561,15 @@ impl ToolRunner {
                     snap.hint = "Disconnect other Android devices so only Xiaomi Pad 6 is connected.".into();
                 } else {
                     snap.mode = "adb".into();
-                    snap.battery_pct = self.adb_battery_pct();
-                    let adb_slot_opt = self.adb_slot_suffix();
+                    let (bat, adb_slot_opt) = match cache.adb_cache.get(&ser) {
+                        Some((b, s, ts)) if ts.elapsed() < Duration::from_secs(15) => (*b, s.clone()),
+                        _ => {
+                            let (s, b) = self.adb_slot_and_battery();
+                            cache.adb_cache.insert(ser.clone(), (b, s.clone(), Instant::now()));
+                            (b, s)
+                        }
+                    };
+                    snap.battery_pct = bat;
                     let (android_slot, linux_slot, slot_source) =
                         resolve_slots_from_signals(adb_slot_opt.as_deref(), None, None, None);
                     snap.android_slot = android_slot;
@@ -470,7 +602,14 @@ impl ToolRunner {
             return snap;
         }
 
-        let drv = winreg_fastboot_driver_warning();
+        let drv = match &cache.driver_warn {
+            Some((msg, ts)) if ts.elapsed() < Duration::from_secs(3) => msg.clone(),
+            _ => {
+                let msg = winreg_fastboot_driver_warning();
+                cache.driver_warn = Some((msg.clone(), Instant::now()));
+                msg
+            }
+        };
         if !drv.is_empty() {
             snap.mode = "driver_issue".into();
             snap.driver_warning = drv.clone();

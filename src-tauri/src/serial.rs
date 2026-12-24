@@ -30,31 +30,11 @@ pub fn discover_serial_ports(include_generic_usb: bool) -> Vec<String> {
     use winreg::RegKey;
 
     let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    let mut gadget_ports: Vec<String> = Vec::new();
     let mut active_usbser: Vec<String> = Vec::new();
     let mut active_all: HashSet<String> = HashSet::new();
 
-    if let Ok(usb_key) = hklm.open_subkey(r"SYSTEM\CurrentControlSet\Enum\USB") {
-        for dev_id in usb_key.enum_keys().flatten() {
-            if !dev_id.to_ascii_uppercase().contains("VID_0525") {
-                continue;
-            }
-            if let Ok(vid_key) = usb_key.open_subkey(&dev_id) {
-                for inst_id in vid_key.enum_keys().flatten() {
-                    if let Ok(dp) = vid_key.open_subkey(format!(r"{}\Device Parameters", inst_id)) {
-                        if let Ok(port_name) = dp.get_value::<String, _>("PortName") {
-                            if port_name.to_ascii_uppercase().starts_with("COM")
-                                && !gadget_ports.contains(&port_name)
-                            {
-                                gadget_ports.push(port_name);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
+    // Fast path: check active serial endpoints first (~0.05 ms).
+    // When no usbser gadget/modem is active, avoid scanning HKLM\...\Enum\USB.
     if let Ok(sc) = hklm.open_subkey(r"HARDWARE\DEVICEMAP\SERIALCOMM") {
         for (dev_name, val) in sc.enum_values().flatten() {
             let port_val = val.to_string();
@@ -72,7 +52,33 @@ pub fn discover_serial_ports(include_generic_usb: bool) -> Vec<String> {
         }
     }
 
-    gadget_ports.retain(|p| active_all.contains(p));
+    if active_all.is_empty() || (!include_generic_usb && active_usbser.is_empty()) {
+        return Vec::new();
+    }
+
+    let mut gadget_ports: Vec<String> = Vec::new();
+    if let Ok(usb_key) = hklm.open_subkey(r"SYSTEM\CurrentControlSet\Enum\USB") {
+        for dev_id in usb_key.enum_keys().flatten() {
+            if !dev_id.to_ascii_uppercase().contains("VID_0525") {
+                continue;
+            }
+            if let Ok(vid_key) = usb_key.open_subkey(&dev_id) {
+                for inst_id in vid_key.enum_keys().flatten() {
+                    if let Ok(dp) = vid_key.open_subkey(format!(r"{}\Device Parameters", inst_id)) {
+                        if let Ok(port_name) = dp.get_value::<String, _>("PortName") {
+                            if port_name.to_ascii_uppercase().starts_with("COM")
+                                && active_all.contains(&port_name)
+                                && !gadget_ports.contains(&port_name)
+                            {
+                                gadget_ports.push(port_name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if include_generic_usb {
         for p in active_usbser {
             if !gadget_ports.contains(&p) {

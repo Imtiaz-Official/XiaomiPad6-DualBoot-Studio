@@ -4,7 +4,7 @@ pub mod partition;
 pub mod release;
 pub mod serial;
 
-use crate::device::ToolRunner;
+use crate::device::{DevicePollCache, ToolRunner};
 use crate::models::{
     BackupFileResult, BackupSummary, DeviceSnapshot, FirstBootConfig, LatestReleaseMeta,
     LocalReleaseAssets, LogEvent, ProbeInfo, ProgressEvent, RepartitionPlan,
@@ -19,20 +19,26 @@ use crate::release::{
 };
 use crate::serial::{discover_serial_ports, PipaAgentClient};
 use chrono::Local;
-use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub struct AppState {
     pub work_dir: PathBuf,
     pub exe_dir: Option<PathBuf>,
-    pub fb_cache: Mutex<HashMap<String, (String, String, Option<bool>)>>,
+    pub poll_cache: Mutex<DevicePollCache>,
+    pub tool_paths: Mutex<(Option<String>, Option<String>)>,
     pub agent_port: Mutex<Option<String>>,
     pub last_probe: Mutex<Option<ProbeInfo>>,
     pub last_backup_dir: Mutex<Option<String>>,
     pub detected_android_slot: Mutex<Option<String>>,
     pub manual_android_slot: Mutex<Option<String>>,
+    pub action_in_progress: AtomicBool,
+    pub usb_wake: Arc<(Mutex<u64>, Condvar)>,
 }
 
 impl AppState {
@@ -41,16 +47,44 @@ impl AppState {
         let exe_dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        let init_runner = ToolRunner::new(work_dir.clone());
+        let tool_paths = (init_runner.adb, init_runner.fastboot);
         Self {
             work_dir,
             exe_dir,
-            fb_cache: Mutex::new(HashMap::new()),
+            poll_cache: Mutex::new(DevicePollCache::default()),
+            tool_paths: Mutex::new(tool_paths),
             agent_port: Mutex::new(None),
             last_probe: Mutex::new(None),
             last_backup_dir: Mutex::new(None),
             detected_android_slot: Mutex::new(None),
             manual_android_slot: Mutex::new(None),
+            action_in_progress: AtomicBool::new(false),
+            usb_wake: Arc::new((Mutex::new(0), Condvar::new())),
         }
+    }
+
+    pub fn notify_usb_poll(&self) {
+        if let Ok(mut seq) = self.usb_wake.0.lock() {
+            *seq = seq.wrapping_add(1);
+            self.usb_wake.1.notify_all();
+        }
+    }
+}
+
+struct ActionGuard<'a>(&'a AppState);
+
+impl<'a> ActionGuard<'a> {
+    fn acquire(st: &'a AppState) -> Self {
+        st.action_in_progress.store(true, Ordering::Release);
+        Self(st)
+    }
+}
+
+impl Drop for ActionGuard<'_> {
+    fn drop(&mut self) {
+        self.0.action_in_progress.store(false, Ordering::Release);
+        self.0.notify_usb_poll();
     }
 }
 
@@ -124,48 +158,160 @@ fn emit_progress(
     );
 }
 
+fn compute_snapshot_sync(st: &AppState) -> Result<DeviceSnapshot, String> {
+    let (adb_path, fb_path) = {
+        let guard = st.tool_paths.lock().map_err(|e| e.to_string())?;
+        guard.clone()
+    };
+    let mut runner = ToolRunner::with_cached_tools(st.work_dir.clone(), adb_path, fb_path);
+    if runner.adb.is_some() || runner.fastboot.is_some() {
+        if let Ok(mut guard) = st.tool_paths.lock() {
+            if guard.0.is_none() {
+                guard.0 = runner.adb.clone();
+            }
+            if guard.1.is_none() {
+                guard.1 = runner.fastboot.clone();
+            }
+        }
+    }
+    let mut snap = {
+        let mut cache = st.poll_cache.lock().map_err(|e| e.to_string())?;
+        runner.detect_snapshot_fast(&mut cache)
+    };
+    if snap.slot_source == "adb" && !snap.android_slot.is_empty() {
+        *st.detected_android_slot.lock().map_err(|e| e.to_string())? =
+            Some(snap.android_slot.clone());
+    }
+    let detected = st
+        .detected_android_slot
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clone();
+    let probe = st.last_probe.lock().map_err(|e| e.to_string())?.clone();
+    let manual = st
+        .manual_android_slot
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clone();
+    let fb_slot = if snap.fastboot_slot.trim().is_empty() {
+        None
+    } else {
+        Some(snap.fastboot_slot.as_str())
+    };
+    let (android_slot, linux_slot, slot_source) = resolve_slots_from_signals(
+        detected.as_deref(),
+        probe.as_ref(),
+        fb_slot,
+        manual.as_deref(),
+    );
+    snap.android_slot = android_slot;
+    snap.linux_slot = linux_slot;
+    snap.slot_source = slot_source;
+    Ok(snap)
+}
+
+fn snapshot_signature(s: &DeviceSnapshot) -> String {
+    format!(
+        "{}|{}|{}|{:?}|{}|{}|{:?}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{}",
+        s.mode,
+        s.adb_serial,
+        s.adb_state,
+        s.battery_pct,
+        s.fastboot_serial,
+        s.fastboot_slot,
+        s.fastboot_unlocked,
+        s.serial_port,
+        s.driver_warning,
+        s.android_slot,
+        s.linux_slot,
+        s.slot_source,
+        s.adb_path,
+        s.fastboot_path,
+        s.headline,
+        s.detail
+    )
+}
+
+fn spawn_usb_watchers(app: AppHandle, st: Arc<AppState>) {
+    // 1. Instant ADB daemon push listener (`host:track-devices`, <10 ms on USB plug/unplug).
+    let st_adb = st.clone();
+    std::thread::Builder::new()
+        .name("adb-track-devices".into())
+        .spawn(move || loop {
+            let addr: SocketAddr = ([127, 0, 0, 1], 5037).into();
+            if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+                let _ = stream.set_read_timeout(None);
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+                if stream.write_all(b"0012host:track-devices").is_ok() {
+                    let mut ack = [0u8; 4];
+                    if stream.read_exact(&mut ack).is_ok() && &ack == b"OKAY" {
+                        loop {
+                            let mut len_hex = [0u8; 4];
+                            if stream.read_exact(&mut len_hex).is_err() {
+                                break;
+                            }
+                            let Ok(len_str) = std::str::from_utf8(&len_hex) else {
+                                break;
+                            };
+                            let Ok(n) = usize::from_str_radix(len_str, 16) else {
+                                break;
+                            };
+                            if n > 1024 * 1024 {
+                                break;
+                            }
+                            let mut payload = vec![0u8; n];
+                            if n > 0 && stream.read_exact(&mut payload).is_err() {
+                                break;
+                            }
+                            st_adb.notify_usb_poll();
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(900));
+        })
+        .ok();
+
+    // 2. Fast Fastboot / Serial / ADB state emitter (250 ms max sweep, instant wakeup on notify).
+    std::thread::Builder::new()
+        .name("usb-snapshot-watcher".into())
+        .spawn(move || {
+            let mut last_sig = String::new();
+            let mut seen_seq: u64 = 0;
+            loop {
+                if !st.action_in_progress.load(Ordering::Acquire) {
+                    if let Ok(snap) = compute_snapshot_sync(&st) {
+                        let sig = snapshot_signature(&snap);
+                        if sig != last_sig {
+                            last_sig = sig;
+                            let _ = app.emit("pipa://snapshot", &snap);
+                        }
+                    }
+                }
+                let Ok(mut guard) = st.usb_wake.0.lock() else {
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                };
+                if *guard == seen_seq {
+                    let (new_guard, _) = st
+                        .usb_wake
+                        .1
+                        .wait_timeout(guard, Duration::from_millis(250))
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard = new_guard;
+                }
+                seen_seq = *guard;
+            }
+        })
+        .ok();
+}
+
 #[tauri::command]
 async fn get_device_snapshot(state: State<'_, Arc<AppState>>) -> Result<DeviceSnapshot, String> {
     let st = state.inner().clone();
-    tokio::task::spawn_blocking(move || {
-        let mut runner = ToolRunner::new(st.work_dir.clone());
-        let mut snap = {
-            let mut cache = st.fb_cache.lock().map_err(|e| e.to_string())?;
-            runner.detect_snapshot(&mut cache)
-        };
-        if snap.slot_source == "adb" && !snap.android_slot.is_empty() {
-            *st.detected_android_slot.lock().map_err(|e| e.to_string())? =
-                Some(snap.android_slot.clone());
-        }
-        let detected = st
-            .detected_android_slot
-            .lock()
-            .map_err(|e| e.to_string())?
-            .clone();
-        let probe = st.last_probe.lock().map_err(|e| e.to_string())?.clone();
-        let manual = st
-            .manual_android_slot
-            .lock()
-            .map_err(|e| e.to_string())?
-            .clone();
-        let fb_slot = if snap.fastboot_slot.trim().is_empty() {
-            None
-        } else {
-            Some(snap.fastboot_slot.as_str())
-        };
-        let (android_slot, linux_slot, slot_source) = resolve_slots_from_signals(
-            detected.as_deref(),
-            probe.as_ref(),
-            fb_slot,
-            manual.as_deref(),
-        );
-        snap.android_slot = android_slot;
-        snap.linux_slot = linux_slot;
-        snap.slot_source = slot_source;
-        Ok(snap)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || compute_snapshot_sync(&st))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -193,6 +339,7 @@ fn set_android_slot_override(
         .manual_android_slot
         .lock()
         .map_err(|e| e.to_string())? = normalized;
+    state.notify_usb_poll();
     Ok(())
 }
 
@@ -321,6 +468,10 @@ async fn install_platform_tools(
             emit_progress(&app, pct, "Downloading Google Platform Tools...", Some(mbps), None);
         })
         .await?;
+    if let Ok(mut tp) = state.tool_paths.lock() {
+        *tp = (Some(adb.clone()), Some(fb.clone()));
+    }
+    state.notify_usb_poll();
     emit_log(&app, "OK", &format!("Platform Tools ready: {}", fb));
     emit_progress(&app, 100.0, "Platform Tools installed.", None, None);
     Ok((adb, fb))
@@ -406,6 +557,7 @@ async fn probe_tablet(
 ) -> Result<(String, ProbeInfo), String> {
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = ActionGuard::acquire(&st);
         connect_or_boot_sync(&app, &st, installer_boot_path.as_deref())
     })
     .await
@@ -420,6 +572,7 @@ async fn run_backup(
 ) -> Result<BackupSummary, String> {
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = ActionGuard::acquire(&st);
         let port = {
             let cur = st.agent_port.lock().unwrap().clone();
             if let Some(p) = cur.filter(|p| PipaAgentClient::connect(p).and_then(|mut c| c.ping(1)).is_ok()) {
@@ -522,6 +675,7 @@ async fn execute_repartition(
     }
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = ActionGuard::acquire(&st);
         let runner = ToolRunner::new(st.work_dir.clone());
         runner.check_adb_battery_min(20)?;
         runner.verify_bootloader_unlocked()?;
@@ -601,6 +755,7 @@ async fn flash_and_provision(
 
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = ActionGuard::acquire(&st);
         let runner = ToolRunner::new(st.work_dir.clone());
         if runner.adb.is_none() || runner.fastboot.is_none() {
             return Err("Platform Tools missing. Install in Step 1 first.".into());
@@ -720,6 +875,7 @@ async fn restore_android_slot_a(
 ) -> Result<String, String> {
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = ActionGuard::acquire(&st);
         let runner = ToolRunner::new(st.work_dir.clone());
         emit_progress(&app, 12.0, "Checking tablet mode & current slot...", None, None);
 
@@ -800,6 +956,7 @@ async fn fix_brightness_adb(
 ) -> Result<(), String> {
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = ActionGuard::acquire(&st);
         let runner = ToolRunner::new(st.work_dir.clone());
         emit_log(&app, "INFO", "Sending 3s display Sleep/Wake reset over ADB...");
         emit_progress(&app, 35.0, "Resetting HyperOS DSI panel registers...", None, None);
@@ -820,6 +977,7 @@ async fn install_dualboot_apk(
 ) -> Result<(), String> {
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = ActionGuard::acquire(&st);
         let runner = ToolRunner::new(st.work_dir.clone());
         if runner.adb_devices().is_empty() {
             return Err("No Android device detected via ADB. Boot Android with USB Debugging enabled.".into());
@@ -926,6 +1084,7 @@ async fn ram_boot_uboot(
 
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = ActionGuard::acquire(&st);
         let runner = ToolRunner::new(st.work_dir.clone());
         let (_, mut linux_slot, slot_source) = resolve_app_slots(&st, &runner);
         ensure_fastboot_mode(&app, &st, &runner, 45)?;
@@ -970,6 +1129,7 @@ async fn restore_stock_boot_backup(
 
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = ActionGuard::acquire(&st);
         let runner = ToolRunner::new(st.work_dir.clone());
         let (android_slot, _, _) = resolve_app_slots(&st, &runner);
 
@@ -1060,6 +1220,7 @@ async fn remove_dualboot_reclaim_storage(
 
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = ActionGuard::acquire(&st);
         let runner = ToolRunner::new(st.work_dir.clone());
         if runner.fastboot.is_none() {
             return Err("Platform Tools (fastboot) not found. Install in Step 1 first.".into());
@@ -1207,6 +1368,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            let st_watch = app.state::<Arc<AppState>>().inner().clone();
+            spawn_usb_watchers(app.handle().clone(), st_watch);
+
             #[cfg(windows)]
             if let Some(win) = app.get_webview_window("main") {
                 if let Ok(hwnd) = win.hwnd() {
