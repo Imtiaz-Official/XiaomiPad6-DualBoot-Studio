@@ -7,11 +7,12 @@
 <p><strong>Zero-TWRP native desktop installer &amp; recovery suite for Xiaomi Pad 6 (<code>pipa</code>)</strong></p>
 
 <p>
-  <a href="https://github.com/Imtiaz-Official/XiaomiPad6-DualBoot-Studio/actions/workflows/build-release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Imtiaz-Official/XiaomiPad6-DualBoot-Studio/build-release.yml?branch=main&style=flat&label=CI&labelColor=161B22&color=2EA043" alt="CI Status" /></a>
-  <a href="https://github.com/Imtiaz-Official/XiaomiPad6-DualBoot-Studio/releases"><img src="https://img.shields.io/github/v/release/Imtiaz-Official/XiaomiPad6-DualBoot-Studio?include_prereleases&style=flat&label=release&labelColor=161B22&color=2F81F7" alt="Latest Release" /></a>
-  <img src="https://img.shields.io/badge/Tauri_v2_%C2%B7_Rust_%C2%B7_React-161B22?style=flat&label=stack&labelColor=0D1117" alt="Tech Stack" />
-  <img src="https://img.shields.io/badge/Windows_11_%C2%B7_Linux-161B22?style=flat&label=platforms&labelColor=0D1117" alt="Supported Platforms" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/MIT-161B22?style=flat&label=license&labelColor=0D1117" alt="MIT License" /></a>
+  <a href="https://github.com/Imtiaz-Official/XiaomiPad6-DualBoot-Studio/releases"><img src="https://img.shields.io/badge/Studio-v2.0.0-2F81F7?style=for-the-badge&logo=tauri&logoColor=38BDF8&labelColor=0D1117" alt="Studio v2.0.0" /></a>
+  <img src="https://img.shields.io/badge/Rust-Backend-EA580C?style=for-the-badge&logo=rust&logoColor=FDBA74&labelColor=0D1117" alt="Rust Backend" />
+  <img src="https://img.shields.io/badge/React_19-UI-0EA5E9?style=for-the-badge&logo=react&logoColor=7DD3FC&labelColor=0D1117" alt="React 19 UI" />
+  <img src="https://img.shields.io/badge/Windows_%C2%B7_Linux-Desktop-6366F1?style=for-the-badge&logo=linux&logoColor=A5B4FC&labelColor=0D1117" alt="Windows and Linux" />
+  <a href="https://github.com/Imtiaz-Official/pipa-fedora-builder-45"><img src="https://img.shields.io/badge/Fedora_45-pipa-3C6EB4?style=for-the-badge&logo=fedora&logoColor=93C5FD&labelColor=0D1117" alt="Fedora 45 Target" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge&logo=opensourceinitiative&logoColor=6EE7B7&labelColor=0D1117" alt="MIT License" /></a>
 </p>
 
 <p>
