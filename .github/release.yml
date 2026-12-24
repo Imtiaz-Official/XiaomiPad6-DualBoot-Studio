@@ -1,0 +1,23 @@
+changelog:
+  categories:
+    - title: Features
+      labels:
+        - feat
+        - enhancement
+    - title: Fixes & Safety
+      labels:
+        - fix
+        - bug
+        - security
+    - title: UI & UX
+      labels:
+        - ui
+        - design
+    - title: Build & Documentation
+      labels:
+        - ci
+        - docs
+        - chore
+      exclude:
+        labels:
+          - ignore-for-release

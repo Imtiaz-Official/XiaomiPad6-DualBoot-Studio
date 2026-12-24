@@ -7,11 +7,11 @@
 <p><strong>Zero-TWRP native desktop installer &amp; recovery suite for Xiaomi Pad 6 (<code>pipa</code>)</strong></p>
 
 <p>
-  <a href="https://github.com/Imtiaz-Official/XiaomiPad6-DualBoot-Studio/releases"><img height="24" src="https://img.shields.io/badge/Studio-v2.0.0-1F4B7A?style=flat&logo=tauri&logoColor=93C5FD&labelColor=131822" alt="Studio v2.0.0" /></a>
-  <img height="24" src="https://img.shields.io/badge/Core-Rust%20%2B%20React-253B59?style=flat&logo=rust&logoColor=CBD5E1&labelColor=131822" alt="Rust and React" />
-  <img height="24" src="https://img.shields.io/badge/Platforms-Windows%20%C2%B7%20Linux-243B61?style=flat&logo=linux&logoColor=BFDBFE&labelColor=131822" alt="Windows and Linux" />
-  <a href="https://github.com/Imtiaz-Official/pipa-fedora-builder-45"><img height="24" src="https://img.shields.io/badge/Target-Xiaomi%20Pad%206%20(pipa)-1D4E5F?style=flat&logo=fedora&logoColor=93C5FD&labelColor=131822" alt="Target Xiaomi Pad 6" /></a>
-  <a href="LICENSE"><img height="24" src="https://img.shields.io/badge/License-MIT-1E4D3B?style=flat&labelColor=131822" alt="MIT License" /></a>
+  <a href="https://github.com/Imtiaz-Official/XiaomiPad6-DualBoot-Studio/releases"><img src="https://img.shields.io/badge/v2.0.0-18181b?style=flat&logo=tauri&logoColor=24C8DB&label=Studio&labelColor=09090b" alt="Studio v2.0.0" /></a>
+  <img src="https://img.shields.io/badge/Rust_%2B_React_19-18181b?style=flat&logo=rust&logoColor=DEA584&label=Stack&labelColor=09090b" alt="Rust + React 19" />
+  <img src="https://img.shields.io/badge/Windows_11_%C2%B7_Linux-18181b?style=flat&logo=linux&logoColor=93C5FD&label=OS&labelColor=09090b" alt="Windows and Linux" />
+  <a href="https://github.com/Imtiaz-Official/pipa-fedora-builder-45"><img src="https://img.shields.io/badge/Xiaomi_Pad_6_(pipa)-18181b?style=flat&logo=fedora&logoColor=51A2DA&label=Target&labelColor=09090b" alt="Xiaomi Pad 6" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/MIT-18181b?style=flat&logo=opensourceinitiative&logoColor=34D399&label=License&labelColor=09090b" alt="MIT License" /></a>
 </p>
 
 <p>
@@ -19,7 +19,7 @@
   <a href="#features">Features</a> ·
   <a href="#dual-slot-storage-map">Storage Map</a> ·
   <a href="#quick-start">Quick Start</a> ·
-  <a href="#recovery--safety-gates">Recovery</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="#build-from-source">Build</a> ·
   <a href="https://github.com/Imtiaz-Official/pipa-fedora-builder-45">Fedora 45 OS Builds</a>
 </p>

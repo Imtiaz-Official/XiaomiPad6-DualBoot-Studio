@@ -98,12 +98,16 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
-      - name: Resolve release tag
+      - name: Generate SHA-256 checksums & changelog notes
         id: meta
         shell: bash
         run: |
@@ -114,18 +118,50 @@ jobs:
           fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
+          # Generate SHA256SUMS.txt
+          (
+            cd dist
+            sha256sum * > SHA256SUMS.txt
+          )
+
+          prev_tag=$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" 2>/dev/null || true)
+          if [ -n "$prev_tag" ]; then
+            commits=$(git log "${prev_tag}..HEAD" --pretty=format:"- %s (%h)" --no-merges | head -n 40)
+            compare_line="Full diff: https://github.com/${{ github.repository }}/compare/${prev_tag}...${tag}"
+          else
+            commits=$(git log -n 25 --pretty=format:"- %s (%h)" --no-merges)
+            compare_line=""
+          fi
+
+          {
+            echo "Automated cross-platform desktop release of **Pipa Dual-Boot Studio** for Xiaomi Pad 6 (\`pipa\`)."
+            echo ""
+            echo "### Downloads"
+            echo "- **Windows Installer:** \`PipaDualBootStudio-Windows-Setup.exe\`"
+            echo "- **Windows Portable:** \`PipaDualBootStudio-Windows-Portable.exe\`"
+            echo "- **Linux AppImage:** \`PipaDualBootStudio-Linux-x86_64.AppImage\`"
+            echo "- **Linux Debian/Ubuntu:** \`PipaDualBootStudio-Linux-amd64.deb\`"
+            echo "- **Checksums:** \`SHA256SUMS.txt\`"
+            echo ""
+            echo "### SHA-256 Checksums"
+            echo "\`\`\`text"
+            cat dist/SHA256SUMS.txt
+            echo "\`\`\`"
+            echo ""
+            echo "### Changes Since Previous Release"
+            echo "$commits"
+            [ -n "$compare_line" ] && echo "" && echo "$compare_line"
+            echo ""
+            echo "> OS images (\`pipa-fedora-45-gnome-*.zip\`), kernel \`7.1.7-pipa\`, \`pipa-installer-boot.img\`, and \`u-boot-pipa.img\` are downloaded directly in-app from [\`Imtiaz-Official/pipa-fedora-builder-45\`](https://github.com/Imtiaz-Official/pipa-fedora-builder-45/releases/latest)."
+          } > release_body.md
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2.6.1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "Pipa Dual-Boot Studio ${{ steps.meta.outputs.tag }}"
+          body_path: release_body.md
+          generate_release_notes: true
           files: dist/*
           draft: false
-          body: |
-            Automated cross-platform desktop build of **Pipa Dual-Boot Studio** for Xiaomi Pad 6 (`pipa`):
-
-            - **Windows:** `PipaDualBootStudio-Windows-Setup.exe` (NSIS Installer) & `PipaDualBootStudio-Windows-Portable.exe`
-            - **Linux:** `PipaDualBootStudio-Linux-x86_64.AppImage` & `PipaDualBootStudio-Linux-amd64.deb`
-
-            OS images (`pipa-fedora-45-gnome-*.zip`), kernel `7.1.7-pipa`, `pipa-installer-boot.img`, and `u-boot-pipa.img` are fetched directly inside the app from [`Imtiaz-Official/pipa-fedora-builder-45`](https://github.com/Imtiaz-Official/pipa-fedora-builder-45/releases/latest).
