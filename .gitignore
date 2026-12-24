@@ -1,0 +1,22 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# Runtime / user scratch outputs
+extracted/
+downloads/
+backups/
+platform-tools/
+*.zip
+*.tar.zst
+*.img
+*.exe
+*.dll
+!src-tauri/icons/**
+
+# OS noise
+.DS_Store
+Thumbs.db
+Desktop.ini
