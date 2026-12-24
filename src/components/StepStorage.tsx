@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, Lock, TableProperties } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ProbeInfo, RepartitionPlan } from "../types";
 import { StudioCheckbox } from "./StudioControls";
 
@@ -37,6 +37,24 @@ export function StepStorage({
   onInspectGpt,
 }: Props) {
   const [confirmText, setConfirmText] = useState("");
+  const clampedMax = Math.max(25, maxFedoraGib);
+  const clampedFedora = Math.min(fedoraGib, clampedMax);
+  const [sizeInput, setSizeInput] = useState(String(clampedFedora));
+
+  useEffect(() => {
+    setSizeInput(String(Math.min(fedoraGib, Math.max(25, maxFedoraGib))));
+  }, [fedoraGib, maxFedoraGib]);
+
+  const commitSizeInput = () => {
+    const parsed = Math.round(Number(sizeInput));
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setSizeInput(String(clampedFedora));
+      return;
+    }
+    const clamped = Math.max(24, Math.min(clampedMax, parsed));
+    onChangeFedoraGib(clamped);
+    setSizeInput(String(clamped));
+  };
 
   const previewTotal = 216.0;
   const espGib = includeEsp ? 0.125 : 0;
@@ -174,15 +192,39 @@ export function StepStorage({
             <input
               type="range"
               min={24}
-              max={Math.max(25, maxFedoraGib)}
-              value={Math.min(fedoraGib, Math.max(25, maxFedoraGib))}
+              max={clampedMax}
+              value={clampedFedora}
               disabled={skipRepart}
               onChange={(e) => onChangeFedoraGib(Number(e.target.value))}
               className="pipa-range flex-1 disabled:opacity-40"
             />
-            <span className="px-2.5 py-1 rounded-lg bg-[#0D0F13] border border-[#262B36] text-[#F3F4F6] font-mono text-xs font-medium shrink-0 tabular-nums">
-              {Math.min(fedoraGib, Math.max(25, maxFedoraGib))} GiB
-            </span>
+            <div className="flex items-center rounded-lg bg-[#0D0F13] border border-[#262B36] focus-within:border-[#2F81F7] px-2.5 py-1 shrink-0 transition-colors">
+              <input
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                aria-label="Custom Linux Partition Size in GiB"
+                disabled={skipRepart}
+                value={sizeInput}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/[^0-9]/g, "");
+                  setSizeInput(digits);
+                  const n = Number(digits);
+                  if (digits && n >= 24 && n <= clampedMax) {
+                    onChangeFedoraGib(n);
+                  }
+                }}
+                onBlur={commitSizeInput}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    commitSizeInput();
+                    (e.target as HTMLInputElement).blur();
+                  }
+                }}
+                className="w-10 bg-transparent text-right font-mono text-xs font-medium text-[#F3F4F6] focus:outline-none tabular-nums disabled:opacity-40"
+              />
+              <span className="ml-1 text-[11px] font-mono text-[#6B7280] select-none">GiB</span>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
