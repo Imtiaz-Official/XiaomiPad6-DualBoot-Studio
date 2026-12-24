@@ -7,7 +7,10 @@ interface Props {
 
 export function Pad6DeviceCard({ snapshot }: Props) {
   const isConnected =
-    snapshot.mode === "adb" || snapshot.mode === "fastboot" || snapshot.mode === "installer";
+    snapshot.mode === "adb" ||
+    snapshot.mode === "fastboot" ||
+    snapshot.mode === "installer" ||
+    snapshot.mode === "fedora_os";
   const hasWarning =
     snapshot.mode === "wrong_device" ||
     snapshot.mode === "driver_issue" ||
@@ -23,7 +26,7 @@ export function Pad6DeviceCard({ snapshot }: Props) {
       ? fbSlot
       : snapshot.mode === "adb"
       ? androidSlot
-      : snapshot.mode === "installer"
+      : snapshot.mode === "installer" || snapshot.mode === "fedora_os"
       ? linuxSlot
       : fbSlot === "a" || fbSlot === "b"
       ? fbSlot

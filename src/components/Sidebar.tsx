@@ -35,7 +35,9 @@ export function Sidebar({
   const statusDotColor =
     snapshot.mode === "adb"
       ? "bg-[#2EA043]"
-      : snapshot.mode === "fastboot" || snapshot.mode === "installer"
+      : snapshot.mode === "fastboot" ||
+        snapshot.mode === "installer" ||
+        snapshot.mode === "fedora_os"
       ? "bg-[#2F81F7]"
       : snapshot.mode === "wrong_device"
       ? "bg-[#E5484D]"
@@ -46,7 +48,9 @@ export function Sidebar({
   const statusTextColor =
     snapshot.mode === "adb"
       ? "text-emerald-400"
-      : snapshot.mode === "fastboot" || snapshot.mode === "installer"
+      : snapshot.mode === "fastboot" ||
+        snapshot.mode === "installer" ||
+        snapshot.mode === "fedora_os"
       ? "text-[#F3F4F6]"
       : snapshot.mode === "wrong_device"
       ? "text-[#E5484D]"

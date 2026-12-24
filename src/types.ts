@@ -83,6 +83,7 @@ export interface DeviceSnapshot {
     | "adb_offline"
     | "fastboot"
     | "installer"
+    | "fedora_os"
     | "wrong_device"
     | "driver_issue";
   adbSerial: string;

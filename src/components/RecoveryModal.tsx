@@ -33,6 +33,7 @@ interface Props {
   onVerifyFileSha256: (path: string) => Promise<BackupFileResult | null>;
   onRamBootUboot: (uBootPath: string) => Promise<void>;
   onRestoreBackup: (backupDir: string) => Promise<void>;
+  onRebootRecovery: () => Promise<void>;
   onRemoveDualBoot: (confirmToken: string) => Promise<void>;
   onInstallTools: () => Promise<void>;
   onSetSlotOverride: (slot: string | null) => Promise<void>;
@@ -50,6 +51,7 @@ export function RecoveryModal({
   onVerifyFileSha256,
   onRamBootUboot,
   onRestoreBackup,
+  onRebootRecovery,
   onRemoveDualBoot,
   onInstallTools,
   onSetSlotOverride,
@@ -572,6 +574,35 @@ export function RecoveryModal({
                     className="px-3 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#F3F4F6] transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
                   >
                     Restore Slot {aUpper}
+                  </button>
+                </div>
+              </section>
+
+              <section className="bg-[#13161C] border border-[#222630] rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+                    <h3 className="text-xs font-semibold text-[#F3F4F6]">
+                      Boot Mi Recovery (Wipe Android Data)
+                    </h3>
+                  </div>
+                  <span className="text-[11px] font-mono text-[#9CA3AF]">
+                    Slot {aUpper}
+                  </span>
+                </div>
+                <p className="text-[11.5px] text-[#9CA3AF] leading-relaxed">
+                  Activates Android Slot {aUpper} and reboots into Mi Recovery. After repartitioning, select{" "}
+                  <span className="font-mono text-[#E5E7EB]">Wipe Data &rarr; Wipe All Data</span> so HyperOS formats the smaller{" "}
+                  <span className="font-mono text-[#E5E7EB]">userdata</span> partition cleanly.
+                </p>
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onRebootRecovery()}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-xs font-medium text-amber-300 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
+                  >
+                    Boot Mi Recovery (Slot {aUpper})
                   </button>
                 </div>
               </section>

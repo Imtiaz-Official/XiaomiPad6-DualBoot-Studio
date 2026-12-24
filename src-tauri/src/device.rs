@@ -147,6 +147,7 @@ pub struct ToolRunner {
 pub struct DevicePollCache {
     pub fb_cache: HashMap<String, (String, String, Option<bool>)>,
     pub adb_cache: HashMap<String, (Option<u8>, Option<String>, Instant)>,
+    pub serial_cache: Option<(String, bool, Instant)>,
     pub driver_warn: Option<(String, Instant)>,
 }
 
@@ -155,6 +156,7 @@ impl Default for DevicePollCache {
         Self {
             fb_cache: HashMap::new(),
             adb_cache: HashMap::new(),
+            serial_cache: None,
             driver_warn: None,
         }
     }
@@ -532,8 +534,13 @@ impl ToolRunner {
             snap.serial_port = p.clone();
         }
 
-        // Evict stale Fastboot / ADB entries immediately on disconnect so reconnections stay fresh.
+        // Evict stale Fastboot / ADB / Serial entries immediately on disconnect so reconnections stay fresh.
         cache.fb_cache.retain(|k, _| fb.contains(k));
+        if let Some((ref p, _, _)) = cache.serial_cache {
+            if !ports.iter().any(|cur| cur == p) {
+                cache.serial_cache = None;
+            }
+        }
         let active_adb_serials: Vec<&str> = adb_all
             .iter()
             .filter(|d| d.get("state").map(|s| s == "device").unwrap_or(false))
@@ -597,10 +604,30 @@ impl ToolRunner {
         }
 
         if !snap.serial_port.is_empty() {
-            snap.mode = "installer".into();
-            snap.headline = format!("Pipa Installer Active ({})", snap.serial_port);
-            snap.detail = "Zero-TWRP USB Gadget (VID_0525)".into();
-            snap.hint = "RAM-only installer running on Pad 6 — ready for probe, backup, repartition, or provision.".into();
+            let is_installer = match &cache.serial_cache {
+                Some((cached_port, ok, ts))
+                    if cached_port == &snap.serial_port
+                        && ts.elapsed() < Duration::from_secs(4) =>
+                {
+                    *ok
+                }
+                _ => {
+                    let ok = crate::serial::probe_installer_ping(&snap.serial_port);
+                    cache.serial_cache = Some((snap.serial_port.clone(), ok, Instant::now()));
+                    ok
+                }
+            };
+            if is_installer {
+                snap.mode = "installer".into();
+                snap.headline = format!("Pipa Installer Active ({})", snap.serial_port);
+                snap.detail = "Zero-TWRP USB Gadget (VID_0525)".into();
+                snap.hint = "RAM-only installer running on Pad 6 — ready for probe, backup, repartition, or provision.".into();
+            } else {
+                snap.mode = "fedora_os".into();
+                snap.headline = format!("Fedora Linux (USB Serial · {})", snap.serial_port);
+                snap.detail = "Booted Fedora USB Gadget (VID_0525)".into();
+                snap.hint = "Use 'Switch to Android' inside Fedora, or hold Vol Down + Power for Fastboot.".into();
+            }
             return snap;
         }
 
@@ -692,6 +719,15 @@ impl ToolRunner {
         Ok(())
     }
 
+    pub fn reboot_adb_to_recovery(&self) -> Result<(), String> {
+        let adb = self.adb.as_ref().ok_or("adb not found")?;
+        let out = run_hidden_timeout(adb, &["reboot", "recovery"], Duration::from_secs(15))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        Ok(())
+    }
+
     pub fn wait_for_fastboot(&self, timeout_secs: u64) -> Result<String, String> {
         let deadline = Instant::now() + Duration::from_secs(timeout_secs);
         while Instant::now() < deadline {
@@ -747,6 +783,19 @@ impl ToolRunner {
     pub fn fastboot_reboot(&self) -> Result<(), String> {
         let fb = self.fastboot.as_ref().ok_or("fastboot not found")?;
         let _ = run_hidden_timeout(fb, &["reboot"], Duration::from_secs(10))?;
+        std::thread::sleep(Duration::from_millis(600));
+        Ok(())
+    }
+
+    pub fn fastboot_reboot_recovery(&self) -> Result<(), String> {
+        let fb = self.fastboot.as_ref().ok_or("fastboot not found")?;
+        let out = run_hidden_timeout(fb, &["reboot", "recovery"], Duration::from_secs(15))?;
+        if !out.status.success() {
+            return Err(format!(
+                "fastboot reboot recovery failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
         std::thread::sleep(Duration::from_millis(600));
         Ok(())
     }

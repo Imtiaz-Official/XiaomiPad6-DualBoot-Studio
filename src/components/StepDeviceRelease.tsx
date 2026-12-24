@@ -73,13 +73,21 @@ export function StepDeviceRelease({
         : snapshot.driverWarning || "Hold Vol Down + Power for Fastboot",
     },
     {
-      label: "Installer USB Serial",
+      label: snapshot.mode === "fedora_os" ? "Fedora USB Serial" : "Installer USB Serial",
       ok: Boolean(snapshot.serialPort),
       warn: false,
-      status: snapshot.serialPort ? "Active" : "Standby",
-      value: snapshot.serialPort
-        ? `${snapshot.serialPort} (USB Gadget VID_0525)`
-        : "Auto-boots RAM kernel during Probe & Flash",
+      status:
+        snapshot.mode === "fedora_os"
+          ? "Linux OS"
+          : snapshot.serialPort
+          ? "Active"
+          : "Standby",
+      value:
+        snapshot.mode === "fedora_os"
+          ? `${snapshot.serialPort} (Booted Fedora USB Gadget — not Installer)`
+          : snapshot.serialPort
+          ? `${snapshot.serialPort} (USB Gadget VID_0525)`
+          : "Auto-boots RAM kernel during Probe & Flash",
     },
     {
       label: "Platform Tools (ADB/FB)",

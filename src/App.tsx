@@ -308,7 +308,7 @@ export function App() {
       const aUpper = (snapshot.androidSlot || "a").toUpperCase();
       const lUpper = (snapshot.linuxSlot || "b").toUpperCase();
       await showAlert(
-        `Repartition complete! Next, click 'Switch to Android (Slot ${aUpper})' once so Android formats the smaller userdata cleanly, then continue to Steps 4 & 5 (targets Slot ${lUpper}).`,
+        `Repartition complete! Open 'Recovery & Utilities -> Boot Mi Recovery (Slot ${aUpper})' (or hold Vol Up + Power on Slot ${aUpper}) and choose Wipe Data -> Wipe All Data so HyperOS formats userdata cleanly, then continue to Steps 4 & 5 (targets Slot ${lUpper}).`,
         "Repartition Complete",
         "success"
       );
@@ -358,6 +358,14 @@ export function App() {
       );
       return;
     }
+    if (snapshot.mode === "fedora_os") {
+      await showAlert(
+        `Tablet is currently running Fedora 45 GNOME (${snapshot.serialPort}).\n\nUse the 'Switch to Android' icon inside Fedora, or hold Volume Down + Power to enter Fastboot first.`,
+        "Fedora OS Active",
+        "info"
+      );
+      return;
+    }
     const ok = await showConfirm(
       `Switch active boot slot back to Slot ${aUpper} (Android / HyperOS) and reboot?`,
       `Switch to Android (Slot ${aUpper})`,
@@ -368,6 +376,31 @@ export function App() {
     await runAction(async () => {
       const msgText = await invoke<string>("restore_android_slot_a");
       pushLog("OK", msgText);
+    });
+  };
+
+  const handleRebootRecovery = async () => {
+    const aUpper = (snapshot.androidSlot || "a").toUpperCase();
+    if (snapshot.mode === "fedora_os") {
+      await showAlert(
+        `Tablet is currently running Fedora 45 GNOME (${snapshot.serialPort}).\n\nHold Volume Down + Power for Fastboot (or switch to Android first) before booting Mi Recovery.`,
+        "Fedora OS Active",
+        "info"
+      );
+      return;
+    }
+    const ok = await showConfirm(
+      `Switch active slot to Android Slot ${aUpper} and reboot into Mi Recovery?\n\nOnce inside Mi Recovery, select Wipe Data -> Wipe All Data so HyperOS formats Android userdata cleanly after repartitioning.`,
+      `Boot Mi Recovery (Slot ${aUpper})`,
+      "warning",
+      "Boot Mi Recovery"
+    );
+    if (!ok) return;
+    await runAction(async () => {
+      const msgText = await invoke<string>("reboot_to_recovery");
+      pushLog("OK", msgText);
+      setRecoveryOpen(false);
+      await showAlert(msgText, "Mi Recovery Booting", "success");
     });
   };
 
@@ -693,6 +726,7 @@ export function App() {
         onVerifyFileSha256={handleVerifySha256}
         onRamBootUboot={handleRamBootUboot}
         onRestoreBackup={handleRestoreBackup}
+        onRebootRecovery={handleRebootRecovery}
         onRemoveDualBoot={handleRemoveDualBoot}
         onInstallTools={handleInstallTools}
         onSetSlotOverride={handleSetSlotOverride}

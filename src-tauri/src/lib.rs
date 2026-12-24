@@ -697,7 +697,7 @@ async fn execute_repartition(
         emit_progress(
             &app,
             100.0,
-            "Repartition complete! Boot Android once to format smaller userdata.",
+            "Repartition complete! Boot Mi Recovery -> Wipe Data -> Wipe All Data to format Android userdata.",
             None,
             None,
         );
@@ -812,6 +812,24 @@ async fn flash_and_provision(
             ));
         }
 
+        const FASTBOOT_SAFE_MAX_BYTES: u64 = 4_000_000_000;
+        let root_bytes = std::fs::metadata(&root_img)
+            .map_err(|e| format!("Failed reading root.img metadata: {}", e))?
+            .len();
+        let needs_serial_flash = root_bytes >= FASTBOOT_SAFE_MAX_BYTES;
+        let installer_boot_path = assets
+            .installer_boot_img
+            .as_ref()
+            .map(|ib| PathBuf::from(&ib.path))
+            .filter(|p| p.is_file());
+
+        if needs_serial_flash && installer_boot_path.is_none() {
+            return Err(format!(
+                "root.img is {:.2} GiB (>= 4 GiB Xiaomi Pad 6 ABL Fastboot wraparound limit). A valid pipa-installer-boot.img with CAPS=FLASH64 is required to stream linux safely over 64-bit USB serial.",
+                root_bytes as f64 / 1_073_741_824.0
+            ));
+        }
+
         let boot_part = format!("boot_{}", linux_slot);
         let dtbo_part = format!("dtbo_{}", linux_slot);
         let linux_upper = linux_slot.to_ascii_uppercase();
@@ -821,24 +839,126 @@ async fn flash_and_provision(
         runner.fastboot_flash(&boot_part, &boot_img)?;
         emit_log(&app, "OK", &format!("Flashed {}.", boot_part));
 
-        emit_progress(&app, 48.0, "Flashing linux (root.img — 2-4 min)...", None, None);
-        emit_log(&app, "INFO", "Flashing linux (root.img)...");
-        runner.fastboot_flash("linux", &root_img)?;
-        emit_log(&app, "OK", "Flashed linux.");
-
-        emit_progress(&app, 74.0, &format!("Clearing {}...", dtbo_part), None, None);
+        emit_progress(&app, 38.0, &format!("Clearing {}...", dtbo_part), None, None);
         runner.fastboot_erase(&dtbo_part)?;
         emit_log(&app, "OK", &format!("Erased {}.", dtbo_part));
 
-        if let Some(ib) = &assets.installer_boot_img {
-            let ibp = PathBuf::from(&ib.path);
-            if ibp.is_file() {
-                emit_progress(&app, 82.0, "Booting installer RAM image to provision account & Wi-Fi...", None, None);
-                runner.fastboot_boot_ram(&ibp, &linux_slot, false, |lvl, msg| emit_log(&app, lvl, msg))?;
+        if needs_serial_flash {
+            let ibp = installer_boot_path.unwrap();
+            let gib = root_bytes as f64 / 1_073_741_824.0;
+            emit_log(
+                &app,
+                "INFO",
+                &format!(
+                    "root.img is {:.2} GiB (>= 4 GiB ABL wraparound limit); using 64-bit USB serial FLASH_LINUX instead of fastboot flash.",
+                    gib
+                ),
+            );
+            emit_progress(
+                &app,
+                42.0,
+                "Booting installer RAM image for 64-bit USB serial flash...",
+                None,
+                None,
+            );
+            runner.fastboot_boot_ram(&ibp, &linux_slot, false, |lvl, msg| {
+                emit_log(&app, lvl, msg)
+            })?;
+            let port = runner.wait_for_agent(45)?;
+            let mut cli = PipaAgentClient::connect(&port)?;
+            let pong = cli.ping(3)?;
+            if !pong.contains("CAPS=FLASH64") {
+                return Err(format!(
+                    "Loaded pipa-installer-boot.img ({}) lacks CAPS=FLASH64 support, and root.img ({:.2} GiB) exceeds Xiaomi Pad 6 ABL's 4 GiB Fastboot wraparound limit. Refusing unsafe Fastboot fallback — build or download an updated pipa-installer-boot.img with CAPS=FLASH64.",
+                    pong, gib
+                ));
+            }
+            emit_log(
+                &app,
+                "INFO",
+                &format!(
+                    "Streaming linux (root.img, {:.2} GiB) over CRC32-verified 64-bit USB serial...",
+                    gib
+                ),
+            );
+            let mut last_emit = std::time::Instant::now() - std::time::Duration::from_secs(1);
+            let flash_res = cli.flash_linux(&root_img, |done, total, mbps| {
+                if last_emit.elapsed().as_millis() >= 250 || done >= total {
+                    last_emit = std::time::Instant::now();
+                    let frac = done as f64 / total.max(1) as f64;
+                    let pct = 46.0 + frac * 38.0;
+                    let rem_bytes = total.saturating_sub(done) as f64;
+                    let eta = if mbps > 0.05 {
+                        Some((rem_bytes / (mbps * 1_048_576.0)).ceil() as u64)
+                    } else {
+                        None
+                    };
+                    emit_progress(
+                        &app,
+                        pct,
+                        &format!(
+                            "Flashing linux via 64-bit USB serial ({:.2}/{:.2} GiB)...",
+                            done as f64 / 1_073_741_824.0,
+                            total as f64 / 1_073_741_824.0
+                        ),
+                        Some(mbps),
+                        eta,
+                    );
+                }
+            })?;
+            emit_log(
+                &app,
+                "OK",
+                &format!("64-bit USB serial flash complete: {}", flash_res),
+            );
+
+            emit_progress(
+                &app,
+                86.0,
+                "Provisioning account & Wi-Fi (/etc/pipa-firstboot.env)...",
+                None,
+                None,
+            );
+            let res = cli.provision(&env_text)?;
+            emit_log(
+                &app,
+                "OK",
+                &format!("Provisioned /etc/pipa-firstboot.env ({})", res),
+            );
+            let _ = cli.reboot("bootloader");
+            emit_progress(
+                &app,
+                93.0,
+                &format!("Returning to Fastboot to activate Slot {}...", linux_upper),
+                None,
+                None,
+            );
+            runner.wait_for_fastboot(45)?;
+        } else {
+            emit_progress(&app, 48.0, "Flashing linux (root.img — 2-4 min)...", None, None);
+            emit_log(&app, "INFO", "Flashing linux (root.img)...");
+            runner.fastboot_flash("linux", &root_img)?;
+            emit_log(&app, "OK", "Flashed linux.");
+
+            if let Some(ibp) = installer_boot_path {
+                emit_progress(
+                    &app,
+                    82.0,
+                    "Booting installer RAM image to provision account & Wi-Fi...",
+                    None,
+                    None,
+                );
+                runner.fastboot_boot_ram(&ibp, &linux_slot, false, |lvl, msg| {
+                    emit_log(&app, lvl, msg)
+                })?;
                 let port = runner.wait_for_agent(45)?;
                 let mut cli = PipaAgentClient::connect(&port)?;
                 let res = cli.provision(&env_text)?;
-                emit_log(&app, "OK", &format!("Provisioned /etc/pipa-firstboot.env ({})", res));
+                emit_log(
+                    &app,
+                    "OK",
+                    &format!("Provisioned /etc/pipa-firstboot.env ({})", res),
+                );
                 let _ = cli.reboot("bootloader");
                 emit_progress(
                     &app,
@@ -906,11 +1026,19 @@ async fn restore_android_slot_a(
 
         let ports = discover_serial_ports(false);
         for p in ports {
-            if let Ok(mut cli) = PipaAgentClient::connect(&p) {
-                emit_progress(&app, 32.0, &format!("Rebooting installer ({}) to Fastboot...", p), None, None);
-                let _ = cli.reboot("bootloader");
-                *st.agent_port.lock().unwrap() = None;
-                break;
+            if crate::serial::probe_installer_ping(&p) {
+                if let Ok(mut cli) = PipaAgentClient::connect(&p) {
+                    emit_progress(
+                        &app,
+                        32.0,
+                        &format!("Rebooting installer ({}) to Fastboot...", p),
+                        None,
+                        None,
+                    );
+                    let _ = cli.reboot("bootloader");
+                    *st.agent_port.lock().unwrap() = None;
+                    break;
+                }
             }
         }
 
@@ -944,6 +1072,90 @@ async fn restore_android_slot_a(
         );
         emit_progress(&app, 100.0, &format!("Switched to Android (Slot {}).", android_upper), None, None);
         Ok(format!("Switched to Android (Slot {}).", android_upper))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn reboot_to_recovery(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    let st = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let _guard = ActionGuard::acquire(&st);
+        let runner = ToolRunner::new(st.work_dir.clone());
+        emit_progress(&app, 15.0, "Preparing to boot Mi Recovery...", None, None);
+
+        let (mut android_slot, _, slot_source) = resolve_app_slots(&st, &runner);
+
+        if runner.fastboot_devices().is_empty() && !runner.adb_devices().is_empty() {
+            emit_log(&app, "INFO", "Rebooting Android ADB tablet into Mi Recovery...");
+            emit_progress(&app, 70.0, "Rebooting into Mi Recovery...", None, None);
+            runner.reboot_adb_to_recovery()?;
+            emit_progress(&app, 100.0, "Tablet rebooting into Mi Recovery.", None, None);
+            return Ok(
+                "Rebooting into Mi Recovery via ADB. Choose 'Wipe Data -> Wipe All Data' if Android needs userdata formatted."
+                    .into(),
+            );
+        }
+
+        if runner.fastboot_devices().is_empty() {
+            for p in discover_serial_ports(false) {
+                if crate::serial::probe_installer_ping(&p) {
+                    if let Ok(mut cli) = PipaAgentClient::connect(&p) {
+                        emit_progress(
+                            &app,
+                            30.0,
+                            &format!("Rebooting installer ({}) to Fastboot...", p),
+                            None,
+                            None,
+                        );
+                        let _ = cli.reboot("bootloader");
+                        *st.agent_port.lock().unwrap() = None;
+                        break;
+                    }
+                }
+            }
+        }
+
+        emit_progress(&app, 45.0, "Waiting for Fastboot...", None, None);
+        runner.wait_for_fastboot(45)?;
+        runner.verify_pipa_fastboot()?;
+        if slot_source == "default" {
+            let (resolved_android, _, _) = resolve_app_slots(&st, &runner);
+            android_slot = resolved_android;
+        }
+        let android_upper = android_slot.to_ascii_uppercase();
+        emit_progress(
+            &app,
+            75.0,
+            &format!("Activating Android Slot {} & booting Mi Recovery...", android_upper),
+            None,
+            None,
+        );
+        runner.fastboot_set_active(&android_slot)?;
+        runner.fastboot_reboot_recovery()?;
+        emit_log(
+            &app,
+            "OK",
+            &format!(
+                "Switched active slot to {} and rebooting into Mi Recovery.",
+                android_upper
+            ),
+        );
+        emit_progress(
+            &app,
+            100.0,
+            &format!("Booting Mi Recovery (Slot {})...", android_upper),
+            None,
+            None,
+        );
+        Ok(format!(
+            "Switched active slot to {} and rebooted into Mi Recovery. Choose 'Wipe Data -> Wipe All Data' so HyperOS formats userdata cleanly.",
+            android_upper
+        ))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1006,22 +1218,24 @@ fn ensure_fastboot_mode(
 
     if runner.fastboot_devices().is_empty() {
         for port in discover_serial_ports(false) {
-            if let Ok(mut cli) = PipaAgentClient::connect(&port) {
-                emit_progress(
-                    app,
-                    20.0,
-                    &format!("Rebooting installer ({}) to Fastboot...", port),
-                    None,
-                    None,
-                );
-                emit_log(
-                    app,
-                    "INFO",
-                    &format!("Rebooting installer agent ({}) into Fastboot...", port),
-                );
-                let _ = cli.reboot("bootloader");
-                *state.agent_port.lock().unwrap() = None;
-                break;
+            if crate::serial::probe_installer_ping(&port) {
+                if let Ok(mut cli) = PipaAgentClient::connect(&port) {
+                    emit_progress(
+                        app,
+                        20.0,
+                        &format!("Rebooting installer ({}) to Fastboot...", port),
+                        None,
+                        None,
+                    );
+                    emit_log(
+                        app,
+                        "INFO",
+                        &format!("Rebooting installer agent ({}) into Fastboot...", port),
+                    );
+                    let _ = cli.reboot("bootloader");
+                    *state.agent_port.lock().unwrap() = None;
+                    break;
+                }
             }
         }
     }
@@ -1429,6 +1643,7 @@ pub fn run() {
             validate_firstboot_config,
             flash_and_provision,
             restore_android_slot_a,
+            reboot_to_recovery,
             fix_brightness_adb,
             install_dualboot_apk,
             sha256_file,
