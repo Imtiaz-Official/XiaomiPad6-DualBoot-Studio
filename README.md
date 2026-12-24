@@ -16,6 +16,7 @@
 
 <p>
   <a href="#overview">Overview</a> ·
+  <a href="#how-it-works">How It Works</a> ·
   <a href="#features">Features</a> ·
   <a href="#dual-slot-storage-map">Storage Map</a> ·
   <a href="#quick-start">Quick Start</a> ·
@@ -36,6 +37,21 @@ The Rust backend coordinates ADB, Fastboot, Google Platform Tools, release image
 
 > [!IMPORTANT]
 > Requires a Xiaomi Pad 6 (`pipa`) with an **unlocked bootloader** and at least **20% battery** before repartitioning or flashing Slot B.
+
+---
+
+## How It Works
+
+<div align="center">
+  <img src="docs/architecture.png" alt="Xiaomi Pad 6 Zero-TWRP Dual-Boot Architecture" width="100%" />
+</div>
+
+1. **Pre-Flight Verification & USB Link (PC Control Plane):**
+   The Rust backend verifies your device is a genuine Xiaomi Pad 6 (`pipa` / `pipa_global`), checks bootloader unlock state (`unlocked=yes`) and battery (`>= 20%`), and binds only verified ADB, Fastboot, or USB Gadget Serial (`VID_0525`) ports — ignoring Bluetooth virtual COM devices.
+2. **RAM-Only Zero-TWRP Storage Agent (`pipa-installer-boot.img`):**
+   Rather than modifying recovery or requiring TWRP, Studio boots a tiny signed RAM kernel via `fastboot boot`. Over flow-controlled 4 KB CRC32 serial packets, it inspects `/dev/sda` read-only (`PROBE`), streams SHA-256 verified backups (`BACKUP` -> `gpt_sda.bin`, `boot_a.img`, `dtbo_a.img`), slices `userdata` with 1 MiB LBA alignment (`REPART`), injects `/etc/pipa-firstboot.env` (`PROVISION`), or cleanly removes Linux partitions (`RECLAIM`).
+3. **Strict Dual-Slot Boot Isolation:**
+   **Slot A** (`boot_a`, `dtbo_a`, and resized `userdata`) remains completely untouched for HyperOS Android, while **Slot B** (`boot_b` running mainline `7.1.7-pipa` with `dtbo_b` cleared + `ext4` `linux`) boots Fedora 45 Workstation independently.
 
 ---
 
