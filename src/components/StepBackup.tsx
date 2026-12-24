@@ -52,7 +52,7 @@ export function StepBackup({
           <button
             onClick={onProbe}
             disabled={busy || (!hasInstallerBoot && !probePort)}
-            className="px-4 py-2 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+            className="px-4 py-2 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
           >
             <HardDrive className="w-3.5 h-3.5" />
             Connect & Probe Tablet
@@ -140,7 +140,7 @@ export function StepBackup({
           <button
             onClick={onRunBackup}
             disabled={busy || (!hasInstallerBoot && !probePort)}
-            className="px-4 py-2 rounded-lg bg-[#1D7A4C] hover:bg-[#228B57] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+            className="px-4 py-2 rounded-lg bg-[#1D7A4C] hover:bg-[#228B57] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             Run Verified Backup

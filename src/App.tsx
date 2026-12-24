@@ -179,7 +179,7 @@ export function App() {
               : snap.mode === "wrong_device"
               ? "ERR"
               : "INFO";
-          pushLog(lvl, `USB Detection: ${snap.headline} (${snap.detail})`);
+          pushLog(lvl, `USB Detection: ${snap.headline} — ${snap.detail}`);
         }
         lastModeRef.current = snap.mode;
         setSnapshot(snap);
@@ -601,7 +601,6 @@ export function App() {
               navigator.clipboard.writeText(
                 logs.map((l) => `[${l.timestamp}] [${l.level}] ${l.message}`).join("\n")
               );
-              pushLog("INFO", "Copied log output to clipboard.");
             }}
           />
 
@@ -610,13 +609,21 @@ export function App() {
             <div className="h-[2px] w-full bg-[#191D26] overflow-hidden">
               <div
                 style={{ width: `${progress.percent}%` }}
-                className="h-full bg-[#2F81F7] transition-all duration-150"
+                className={`h-full transition-all duration-150 ${
+                  progress.percent >= 100 ? "bg-[#2EA043]" : "bg-[#2F81F7]"
+                }`}
               />
             </div>
 
             <div className="px-6 py-2.5 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0 text-xs tabular-nums">
-                <span className="text-[#9CA3AF] truncate">{progress.message}</span>
+                <span
+                  className={`truncate ${
+                    progress.message.startsWith("Error:") ? "text-[#FCA5A5]" : "text-[#9CA3AF]"
+                  }`}
+                >
+                  {progress.message}
+                </span>
                 {progress.speedMbps !== null && progress.speedMbps > 0 && (
                   <span className="text-[11px] font-mono text-emerald-400 inline-flex items-center gap-1 shrink-0">
                     <Gauge className="w-3 h-3" />
@@ -629,7 +636,11 @@ export function App() {
                   </span>
                 )}
                 {progress.percent > 0 && (
-                  <span className="text-[11px] font-mono text-[#F3F4F6] font-medium shrink-0">
+                  <span
+                    className={`text-[11px] font-mono font-medium shrink-0 ${
+                      progress.percent >= 100 ? "text-emerald-400" : "text-[#F3F4F6]"
+                    }`}
+                  >
                     {Math.round(progress.percent)}%
                   </span>
                 )}
@@ -639,7 +650,7 @@ export function App() {
                 <button
                   onClick={() => navigateStep(step - 1)}
                   disabled={step === 0}
-                  className="px-3 py-1.5 rounded-lg bg-[#161922] hover:bg-[#1D212D] border border-[#222630] text-xs font-medium text-[#F3F4F6] inline-flex items-center gap-1.5 transition-colors disabled:opacity-35 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg bg-[#161922] hover:bg-[#1D212D] border border-[#222630] text-xs font-medium text-[#F3F4F6] inline-flex items-center gap-1.5 transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   Back
@@ -647,7 +658,7 @@ export function App() {
                 <button
                   onClick={() => navigateStep(step + 1)}
                   disabled={step === STEPS.length - 1}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-35 cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 >
                   Continue
                   <ArrowRight className="w-3.5 h-3.5" />

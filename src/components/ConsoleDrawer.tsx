@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Copy, Terminal, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, Terminal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { LogEvent } from "../types";
 
@@ -12,14 +12,22 @@ interface Props {
 
 export function ConsoleDrawer({ logs, visible, onToggle, onClear, onCopy }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
-  const [heightPx, setHeightPx] = useState(84);
+  const [heightPx, setHeightPx] = useState(76);
   const [dragging, setDragging] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (visible) {
       endRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   }, [logs.length, visible]);
+
+  const handleCopyClick = () => {
+    if (logs.length === 0) return;
+    onCopy();
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
 
   const startResize = (e: React.MouseEvent) => {
     if (!visible) return;
@@ -56,18 +64,18 @@ export function ConsoleDrawer({ logs, visible, onToggle, onClear, onCopy }: Prop
 
   return (
     <div className="shrink-0 bg-[#090B0E] relative">
-      {/* Top Drag-to-Resize Handle */}
+      {/* Integrated Top-Border Drag-to-Resize Handle */}
       {visible && (
         <div
           onMouseDown={startResize}
           title="Drag vertically to resize log drawer"
-          className={`h-1.5 -mt-0.5 w-full cursor-ns-resize transition-colors flex items-center justify-center group ${
-            dragging ? "bg-[#2F81F7]/40" : "hover:bg-[#2F81F7]/25"
+          className={`absolute top-0 left-0 right-0 h-1.5 z-10 cursor-ns-resize transition-colors flex items-center justify-center group ${
+            dragging ? "bg-[#2F81F7]/30" : "hover:bg-[#2F81F7]/20"
           }`}
         >
           <span
             className={`w-10 h-0.5 rounded-full transition-colors ${
-              dragging ? "bg-[#2F81F7]" : "bg-[#262B36] group-hover:bg-[#4B5563]"
+              dragging ? "bg-[#2F81F7]" : "bg-transparent group-hover:bg-[#4B5563]"
             }`}
           />
         </div>
@@ -90,7 +98,7 @@ export function ConsoleDrawer({ logs, visible, onToggle, onClear, onCopy }: Prop
           )}
           <Terminal className="w-3.5 h-3.5 text-[#6B7280]" />
           <span className="text-[#D1D5DB]">Telemetry Log</span>
-          <span className="text-[11px] font-mono tabular-nums text-[#6B7280]">
+          <span className="px-1.5 py-0.5 leading-none rounded bg-[#161922] border border-[#222630] text-[10px] font-mono tabular-nums text-[#9CA3AF]">
             {logs.length}
           </span>
         </button>
@@ -98,19 +106,30 @@ export function ConsoleDrawer({ logs, visible, onToggle, onClear, onCopy }: Prop
         <div className="flex items-center gap-1">
           <button
             type="button"
+            disabled={logs.length === 0}
             onClick={onClear}
-            className="px-2 py-1 rounded text-[11px] text-[#9CA3AF] hover:text-[#F3F4F6] hover:bg-[#1A1E26] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="px-2 py-1 rounded text-[11px] text-[#9CA3AF] hover:text-[#F3F4F6] hover:bg-[#1A1E26] inline-flex items-center gap-1.5 transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
           >
             <Trash2 className="w-3 h-3" />
             Clear
           </button>
           <button
             type="button"
-            onClick={onCopy}
-            className="px-2 py-1 rounded text-[11px] text-[#9CA3AF] hover:text-[#F3F4F6] hover:bg-[#1A1E26] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            disabled={logs.length === 0}
+            onClick={handleCopyClick}
+            className="px-2 py-1 rounded text-[11px] text-[#9CA3AF] hover:text-[#F3F4F6] hover:bg-[#1A1E26] inline-flex items-center gap-1.5 transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
           >
-            <Copy className="w-3 h-3" />
-            Copy
+            {copied ? (
+              <>
+                <Check className="w-3 h-3 text-emerald-400" />
+                <span className="text-emerald-400">Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3 h-3" />
+                Copy
+              </>
+            )}
           </button>
         </div>
       </div>

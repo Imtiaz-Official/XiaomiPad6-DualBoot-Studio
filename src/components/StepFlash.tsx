@@ -124,7 +124,7 @@ export function StepFlash({
             onClick={() => onFlash(true)}
             disabled={busy}
             title="Preview flash commands with zero device writes"
-            className="px-4 py-2 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-2 transition-colors disabled:opacity-45 cursor-pointer"
+            className="px-4 py-2 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-2 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
           >
             <Terminal className="w-3.5 h-3.5 text-[#9CA3AF]" />
             Dry Run
@@ -134,7 +134,7 @@ export function StepFlash({
             type="button"
             onClick={() => onFlash(false)}
             disabled={busy || !hasFedora}
-            className="px-4 py-2 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-medium inline-flex items-center gap-2 transition-colors disabled:opacity-40 cursor-pointer"
+            className="px-4 py-2 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-medium inline-flex items-center gap-2 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
             Flash &amp; Boot Fedora Linux
@@ -158,7 +158,7 @@ export function StepFlash({
           type="button"
           onClick={onInstallApk}
           disabled={busy || snapshot.mode !== "adb"}
-          className="px-3.5 py-2 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-emerald-400 text-xs font-medium transition-colors disabled:opacity-40 cursor-pointer shrink-0"
+          className="px-3.5 py-2 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-emerald-400 text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
         >
           Install APK via ADB
         </button>

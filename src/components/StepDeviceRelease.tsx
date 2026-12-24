@@ -143,7 +143,7 @@ export function StepDeviceRelease({
           <button
             onClick={onInstallTools}
             disabled={busy}
-            className="px-3 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+            className="px-3 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
           >
             <Wrench className="w-3.5 h-3.5 text-[#9CA3AF]" />
             {toolsOk ? "Verify Tools" : "Install Tools"}
@@ -200,7 +200,7 @@ export function StepDeviceRelease({
           <button
             onClick={onAutoScan}
             disabled={busy}
-            className="px-3 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+            className="px-3 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5 text-[#9CA3AF]" />
             Auto-Scan PC
@@ -245,7 +245,7 @@ export function StepDeviceRelease({
             <button
               onClick={onBrowseZip}
               disabled={busy}
-              className="px-3 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+              className="px-3 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
             >
               <FileArchive className="w-3.5 h-3.5 text-[#9CA3AF]" />
               Browse .zip
@@ -253,7 +253,7 @@ export function StepDeviceRelease({
             <button
               onClick={onBrowseFolder}
               disabled={busy}
-              className="px-3 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+              className="px-3 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
             >
               <FolderOpen className="w-3.5 h-3.5 text-[#9CA3AF]" />
               Browse Folder
@@ -267,7 +267,7 @@ export function StepDeviceRelease({
             <button
               onClick={onDownloadRelease}
               disabled={busy}
-              className="px-3.5 py-1.5 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+              className="px-3.5 py-1.5 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
               Download Latest Release

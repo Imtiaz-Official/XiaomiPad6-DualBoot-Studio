@@ -403,6 +403,11 @@ export function RecoveryModal({
                     type="text"
                     value={verifyPath}
                     onChange={(e) => setVerifyPath(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !busy && !verifying && verifyPath.trim()) {
+                        handleRunVerify();
+                      }
+                    }}
                     placeholder="Select Fedora archive, boot.img, root.img..."
                     className="flex-1 min-w-0 rounded-lg bg-[#0D0F13] border border-[#222630] px-3 py-1.5 text-xs font-mono text-[#F3F4F6] placeholder:text-[#6B7280] focus:outline-none focus:border-[#2F81F7]"
                   />
@@ -410,7 +415,7 @@ export function RecoveryModal({
                     type="button"
                     disabled={busy || verifying}
                     onClick={handleBrowseVerify}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
                   >
                     <FolderOpen className="w-3.5 h-3.5 text-[#9CA3AF]" />
                     Browse
@@ -419,7 +424,7 @@ export function RecoveryModal({
                     type="button"
                     disabled={busy || verifying || !verifyPath.trim()}
                     onClick={handleRunVerify}
-                    className="px-3 py-1.5 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-medium transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+                    className="px-3 py-1.5 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-medium transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
                   >
                     {verifying ? "Hashing..." : "Verify"}
                   </button>
@@ -491,6 +496,11 @@ export function RecoveryModal({
                     type="text"
                     value={uBootPath}
                     onChange={(e) => setUBootPath(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !busy && uBootPath.trim()) {
+                        onRamBootUboot(uBootPath.trim());
+                      }
+                    }}
                     placeholder="Path to u-boot-pipa.img..."
                     className="flex-1 min-w-0 rounded-lg bg-[#0D0F13] border border-[#222630] px-3 py-1.5 text-xs font-mono text-[#F3F4F6] placeholder:text-[#6B7280] focus:outline-none focus:border-[#2F81F7]"
                   />
@@ -498,7 +508,7 @@ export function RecoveryModal({
                     type="button"
                     disabled={busy}
                     onClick={handleBrowseUBoot}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
                   >
                     <FolderOpen className="w-3.5 h-3.5 text-[#9CA3AF]" />
                     Browse
@@ -507,7 +517,7 @@ export function RecoveryModal({
                     type="button"
                     disabled={busy || !uBootPath.trim()}
                     onClick={() => onRamBootUboot(uBootPath.trim())}
-                    className="px-3 py-1.5 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-medium transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+                    className="px-3 py-1.5 rounded-lg bg-[#2F81F7] hover:bg-[#3B8BF9] text-white text-xs font-medium transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
                   >
                     RAM-Boot
                   </button>
@@ -538,6 +548,11 @@ export function RecoveryModal({
                     type="text"
                     value={backupDir}
                     onChange={(e) => setBackupDir(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !busy && backupDir.trim()) {
+                        onRestoreBackup(backupDir.trim());
+                      }
+                    }}
                     placeholder="Backup folder path..."
                     className="flex-1 min-w-0 rounded-lg bg-[#0D0F13] border border-[#222630] px-3 py-1.5 text-xs font-mono text-[#F3F4F6] placeholder:text-[#6B7280] focus:outline-none focus:border-[#2F81F7]"
                   />
@@ -545,7 +560,7 @@ export function RecoveryModal({
                     type="button"
                     disabled={busy}
                     onClick={handleBrowseBackupDir}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#E5E7EB] inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
                   >
                     <FolderOpen className="w-3.5 h-3.5 text-[#9CA3AF]" />
                     Folder
@@ -554,7 +569,7 @@ export function RecoveryModal({
                     type="button"
                     disabled={busy || !backupDir.trim()}
                     onClick={() => onRestoreBackup(backupDir.trim())}
-                    className="px-3 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#F3F4F6] transition-colors disabled:opacity-45 cursor-pointer shrink-0"
+                    className="px-3 py-1.5 rounded-lg bg-[#191D26] hover:bg-[#212632] border border-[#282E3B] text-xs font-medium text-[#F3F4F6] transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
                   >
                     Restore Slot {aUpper}
                   </button>
@@ -588,6 +603,11 @@ export function RecoveryModal({
                   type="text"
                   value={removeToken}
                   onChange={(e) => setRemoveToken(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !busy && removeToken.trim() === "REMOVE_DUALBOOT") {
+                      onRemoveDualBoot(removeToken.trim());
+                    }
+                  }}
                   placeholder="REMOVE_DUALBOOT"
                   className="w-44 rounded-lg px-3 py-1.5 text-xs font-mono bg-[#0D0F13] border border-[#4A1D24] text-[#F3F4F6] placeholder:text-[#6B7280] focus:outline-none focus:border-[#EF4444]"
                 />
@@ -595,7 +615,7 @@ export function RecoveryModal({
                   type="button"
                   disabled={busy || removeToken.trim() !== "REMOVE_DUALBOOT"}
                   onClick={() => onRemoveDualBoot(removeToken.trim())}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#B91C1C] hover:bg-[#DC2626] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#B91C1C] hover:bg-[#DC2626] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Uninstall &amp; Reclaim
