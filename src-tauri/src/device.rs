@@ -10,7 +10,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use zip::ZipArchive;
 
@@ -28,12 +28,69 @@ fn parse_fastboot_bool(val: &str) -> Option<bool> {
     }
 }
 
-fn run_hidden(bin: &str, args: &[&str]) -> Result<Output, String> {
+fn run_hidden_timeout(bin: &str, args: &[&str], timeout: Duration) -> Result<Output, String> {
     let mut cmd = Command::new(bin);
-    cmd.args(args);
+    cmd.args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd.output().map_err(|e| format!("Failed running {}: {}", bin, e))
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed running {}: {}", bin, e))?;
+
+    let mut stdout_handle = child.stdout.take();
+    let mut stderr_handle = child.stderr.take();
+    let t_out = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut out) = stdout_handle {
+            let _ = out.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let t_err = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut err) = stderr_handle {
+            let _ = err.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = t_out.join().unwrap_or_default();
+                let stderr = t_err.join().unwrap_or_default();
+                return Ok(Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = t_out.join();
+                    let _ = t_err.join();
+                    return Err(format!("Command {} {:?} timed out after {:?}", bin, args, timeout));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = t_out.join();
+                let _ = t_err.join();
+                return Err(format!("Failed waiting on {}: {}", bin, e));
+            }
+        }
+    }
+}
+
+fn run_hidden(bin: &str, args: &[&str]) -> Result<Output, String> {
+    run_hidden_timeout(bin, args, Duration::from_secs(30))
 }
 
 fn find_in_path(name: &str) -> Option<String> {
@@ -281,7 +338,7 @@ impl ToolRunner {
         let Some(adb) = &self.adb else {
             return Vec::new();
         };
-        let Ok(out) = run_hidden(adb, &["devices", "-l"]) else {
+        let Ok(out) = run_hidden_timeout(adb, &["devices", "-l"], Duration::from_secs(3)) else {
             return Vec::new();
         };
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -301,9 +358,10 @@ impl ToolRunner {
         let Some(adb) = self.adb.as_ref() else {
             return (None, None);
         };
-        let Ok(out) = run_hidden(
+        let Ok(out) = run_hidden_timeout(
             adb,
             &["shell", "echo PIPA_SLOT=$(getprop ro.boot.slot_suffix); dumpsys battery"],
+            Duration::from_secs(4),
         ) else {
             return (None, None);
         };
@@ -332,7 +390,12 @@ impl ToolRunner {
 
     pub fn adb_slot_suffix(&self) -> Option<String> {
         let adb = self.adb.as_ref()?;
-        let out = run_hidden(adb, &["shell", "getprop", "ro.boot.slot_suffix"]).ok()?;
+        let out = run_hidden_timeout(
+            adb,
+            &["shell", "getprop", "ro.boot.slot_suffix"],
+            Duration::from_secs(3),
+        )
+        .ok()?;
         if !out.status.success() {
             return None;
         }
@@ -350,7 +413,7 @@ impl ToolRunner {
         let Some(fb) = &self.fastboot else {
             return Vec::new();
         };
-        let Ok(out) = run_hidden(fb, &["devices"]) else {
+        let Ok(out) = run_hidden_timeout(fb, &["devices"], Duration::from_secs(2)) else {
             return Vec::new();
         };
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -368,7 +431,7 @@ impl ToolRunner {
         let Some(fb) = &self.fastboot else {
             return String::new();
         };
-        let Ok(out) = run_hidden(fb, &["getvar", var]) else {
+        let Ok(out) = run_hidden_timeout(fb, &["getvar", var], Duration::from_secs(3)) else {
             return String::new();
         };
         let combined = format!(
@@ -670,7 +733,7 @@ impl ToolRunner {
     pub fn fastboot_flash(&self, part: &str, img: &Path) -> Result<(), String> {
         let fb = self.fastboot.as_ref().ok_or("fastboot not found")?;
         let img_str = img.to_string_lossy().to_string();
-        let out = run_hidden(fb, &["flash", part, &img_str])?;
+        let out = run_hidden_timeout(fb, &["flash", part, &img_str], Duration::from_secs(600))?;
         if !out.status.success() {
             return Err(format!(
                 "fastboot flash {} failed: {}",
@@ -683,7 +746,8 @@ impl ToolRunner {
 
     pub fn fastboot_reboot(&self) -> Result<(), String> {
         let fb = self.fastboot.as_ref().ok_or("fastboot not found")?;
-        let _ = run_hidden(fb, &["reboot"])?;
+        let _ = run_hidden_timeout(fb, &["reboot"], Duration::from_secs(10))?;
+        std::thread::sleep(Duration::from_millis(600));
         Ok(())
     }
 
