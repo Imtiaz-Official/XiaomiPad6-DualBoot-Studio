@@ -7,12 +7,11 @@
 <p><strong>Zero-TWRP native desktop installer &amp; recovery suite for Xiaomi Pad 6 (<code>pipa</code>)</strong></p>
 
 <p>
-  <a href="https://github.com/Imtiaz-Official/XiaomiPad6-DualBoot-Studio/releases"><img src="https://img.shields.io/badge/Studio-v2.0.0-2F81F7?style=for-the-badge&logo=tauri&logoColor=38BDF8&labelColor=0D1117" alt="Studio v2.0.0" /></a>
-  <img src="https://img.shields.io/badge/Rust-Backend-EA580C?style=for-the-badge&logo=rust&logoColor=FDBA74&labelColor=0D1117" alt="Rust Backend" />
-  <img src="https://img.shields.io/badge/React_19-UI-0EA5E9?style=for-the-badge&logo=react&logoColor=7DD3FC&labelColor=0D1117" alt="React 19 UI" />
-  <img src="https://img.shields.io/badge/Windows_%C2%B7_Linux-Desktop-6366F1?style=for-the-badge&logo=linux&logoColor=A5B4FC&labelColor=0D1117" alt="Windows and Linux" />
-  <a href="https://github.com/Imtiaz-Official/pipa-fedora-builder-45"><img src="https://img.shields.io/badge/Fedora_45-pipa-3C6EB4?style=for-the-badge&logo=fedora&logoColor=93C5FD&labelColor=0D1117" alt="Fedora 45 Target" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge&logo=opensourceinitiative&logoColor=6EE7B7&labelColor=0D1117" alt="MIT License" /></a>
+  <a href="https://github.com/Imtiaz-Official/XiaomiPad6-DualBoot-Studio/releases"><img height="24" src="https://img.shields.io/badge/Studio-v2.0.0-1F4B7A?style=flat&logo=tauri&logoColor=93C5FD&labelColor=131822" alt="Studio v2.0.0" /></a>
+  <img height="24" src="https://img.shields.io/badge/Core-Rust%20%2B%20React-253B59?style=flat&logo=rust&logoColor=CBD5E1&labelColor=131822" alt="Rust and React" />
+  <img height="24" src="https://img.shields.io/badge/Platforms-Windows%20%C2%B7%20Linux-243B61?style=flat&logo=linux&logoColor=BFDBFE&labelColor=131822" alt="Windows and Linux" />
+  <a href="https://github.com/Imtiaz-Official/pipa-fedora-builder-45"><img height="24" src="https://img.shields.io/badge/Target-Xiaomi%20Pad%206%20(pipa)-1D4E5F?style=flat&logo=fedora&logoColor=93C5FD&labelColor=131822" alt="Target Xiaomi Pad 6" /></a>
+  <a href="LICENSE"><img height="24" src="https://img.shields.io/badge/License-MIT-1E4D3B?style=flat&labelColor=131822" alt="MIT License" /></a>
 </p>
 
 <p>
