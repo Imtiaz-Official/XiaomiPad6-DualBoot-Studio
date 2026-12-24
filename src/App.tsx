@@ -314,6 +314,35 @@ export function App() {
       );
     });
 
+  const handleProvisionExisting = async () => {
+    if (!assets.installerBootImg) {
+      await showAlert(
+        "Select or download pipa-installer-boot.img in Step 1 first so Studio can mount the existing Linux partition safely.",
+        "Installer Boot Image Required",
+        "warning"
+      );
+      return;
+    }
+    const lUpper = (snapshot.linuxSlot || "b").toUpperCase();
+    const ok = await showConfirm(
+      `Apply '${config.username}@${config.hostname}' (password, timezone${
+        config.wifiSsid.trim() ? `, Wi-Fi '${config.wifiSsid.trim()}'` : ""
+      }) to your ALREADY-INSTALLED Fedora Linux partition without erasing files, then boot Slot ${lUpper}?`,
+      "Apply to Existing Fedora Install",
+      "info",
+      "Apply & Reboot"
+    );
+    if (!ok) return;
+    await runAction(async () => {
+      const msgText = await invoke<string>("provision_existing_linux", {
+        installerBootPath: assets.installerBootImg?.path ?? null,
+        cfg: config,
+      });
+      pushLog("OK", msgText);
+      await showAlert(msgText, "Account Provisioned", "success");
+    });
+  };
+
   const handleFlash = async (dryRun: boolean) => {
     if (!dryRun) {
       const aSlot = (snapshot.androidSlot || "a").toLowerCase();
@@ -516,7 +545,12 @@ export function App() {
     Boolean(assets.fedoraArchive || (assets.bootImg && assets.rootImg)),
     Boolean(backup || skipBackup),
     Boolean(skipRepart || probe?.hasLinux),
-    Boolean(accountReviewed && config.username && config.password && config.hostname),
+    Boolean(
+      accountReviewed &&
+        /^[a-z_][a-z0-9_-]{0,31}$/.test(config.username) &&
+        config.password &&
+        /^[a-zA-Z0-9][a-zA-Z0-9.-]{0,62}$/.test(config.hostname)
+    ),
     false,
   ];
 
@@ -607,10 +641,13 @@ export function App() {
                 <StepAccount
                   config={config}
                   detectedTimezone={detectedTz}
+                  hasInstallerBoot={Boolean(assets.installerBootImg)}
+                  busy={busy}
                   onChange={(c) => {
                     setConfig(c);
                     setAccountReviewed(true);
                   }}
+                  onProvisionExisting={handleProvisionExisting}
                 />
               )}
               {step === 4 && (

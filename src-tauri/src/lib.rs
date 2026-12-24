@@ -713,6 +713,70 @@ fn validate_firstboot_config(cfg: FirstBootConfig) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn provision_existing_linux(
+    installer_boot_path: Option<String>,
+    cfg: FirstBootConfig,
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    let env_text = build_firstboot_env(&cfg)?;
+    let st = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let _guard = ActionGuard::acquire(&st);
+        let (port, info) = connect_or_boot_sync(&app, &st, installer_boot_path.as_deref())?;
+        if !info.has_linux {
+            return Err("No 'linux' partition found on UFS storage. Repartition and flash Fedora first.".into());
+        }
+
+        let runner = ToolRunner::new(st.work_dir.clone());
+        let (_android_slot, linux_slot, _) = resolve_app_slots(&st, &runner);
+        let linux_upper = linux_slot.to_ascii_uppercase();
+
+        emit_progress(
+            &app,
+            45.0,
+            "Writing /etc/pipa-firstboot.env onto existing Fedora partition...",
+            None,
+            None,
+        );
+        emit_log(
+            &app,
+            "INFO",
+            &format!("Provisioning existing {} ({}) without wiping OS data...", info.linux_dev, cfg.username),
+        );
+
+        let mut cli = PipaAgentClient::connect(&port)?;
+        let res = cli.provision(&env_text)?;
+        emit_log(&app, "OK", &format!("Provisioned /etc/pipa-firstboot.env ({})", res));
+
+        emit_progress(
+            &app,
+            78.0,
+            &format!("Rebooting into Fastboot to launch Fedora on Slot {}...", linux_upper),
+            None,
+            None,
+        );
+        let _ = cli.reboot("bootloader");
+        *st.agent_port.lock().unwrap() = None;
+
+        runner.wait_for_fastboot(45)?;
+        runner.verify_pipa_fastboot()?;
+        runner.fastboot_set_active(&linux_slot)?;
+        runner.fastboot_reboot()?;
+        emit_progress(
+            &app,
+            100.0,
+            "Done! Tablet is booting Fedora to apply account & Wi-Fi settings.",
+            None,
+            None,
+        );
+        Ok(format!("Provisioned {}@{}; booting Fedora (Slot {}).", cfg.username, cfg.hostname, linux_upper))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn flash_and_provision(
     assets: LocalReleaseAssets,
     cfg: FirstBootConfig,
@@ -1641,6 +1705,7 @@ pub fn run() {
             preview_repartition_plan,
             execute_repartition,
             validate_firstboot_config,
+            provision_existing_linux,
             flash_and_provision,
             restore_android_slot_a,
             reboot_to_recovery,
