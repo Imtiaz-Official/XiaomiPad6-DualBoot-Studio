@@ -49,9 +49,9 @@ The Rust backend coordinates ADB, Fastboot, Google Platform Tools, release image
 1. **Pre-Flight Verification & USB Link (PC Control Plane):**
    The Rust backend verifies your device is a genuine Xiaomi Pad 6 (`pipa` / `pipa_global`), checks bootloader unlock state (`unlocked=yes`) and battery (`>= 20%`), and binds only verified ADB, Fastboot, or USB Gadget Serial (`VID_0525`) ports — ignoring Bluetooth virtual COM devices.
 2. **RAM-Only Zero-TWRP Storage Agent (`pipa-installer-boot.img`):**
-   Rather than modifying recovery or requiring TWRP, Studio boots a tiny signed RAM kernel via `fastboot boot`. Over flow-controlled 4 KB CRC32 serial packets, it inspects `/dev/sda` read-only (`PROBE`), streams SHA-256 verified backups (`BACKUP` -> `gpt_sda.bin`, `boot_a.img`, `dtbo_a.img`), slices `userdata` with 1 MiB LBA alignment (`REPART`), injects `/etc/pipa-firstboot.env` (`PROVISION`), or cleanly removes Linux partitions (`RECLAIM`).
-3. **Strict Dual-Slot Boot Isolation:**
-   **Slot A** (`boot_a`, `dtbo_a`, and resized `userdata`) remains completely untouched for HyperOS Android, while **Slot B** (`boot_b` running mainline `7.1.7-pipa` with `dtbo_b` cleared + `ext4` `linux`) boots Fedora 45 Workstation independently.
+   Rather than modifying recovery or requiring TWRP, Studio boots a tiny signed RAM kernel via `fastboot boot` on your **inactive** slot. Over flow-controlled 4 KB CRC32 serial packets, it inspects `/dev/sda` read-only (`PROBE`, including `dtbo_a`/`dtbo_b` state), streams SHA-256 verified backups of your active Android slot (`BACKUP` → `gpt_sda.bin`, `boot_<active>.img`, `dtbo_<active>.img`), slices `userdata` with 1 MiB LBA alignment (`REPART`), injects `/etc/pipa-firstboot.env` (`PROVISION`), or cleanly removes Linux partitions (`RECLAIM`).
+3. **Dynamic Active / Inactive Boot Isolation:**
+   Studio detects your active Android slot automatically (`ro.boot.slot_suffix`, Fastboot `current-slot`, or `dtbo` state) and targets only the **opposite inactive slot** for Fedora 45 GNOME (`boot_<linux>` + cleared `dtbo_<linux>` + `ext4` `linux`). Your live Android slot (`A` or `B`, even after HyperOS OTA updates) stays untouched.
 
 ---
 
@@ -59,21 +59,21 @@ The Rust backend coordinates ADB, Fastboot, Google Platform Tools, release image
 
 | Category | Capabilities |
 | :--- | :--- |
-| **USB & Safety Gates** | Live ADB, Fastboot, and `VID_0525` USB Gadget Serial telemetry (excludes Bluetooth virtual COM ports), regional `pipa_*` detection, bootloader unlock check, 20% minimum battery check, and automatic `Already in Android` switch guard |
-| **Backup & Partitioning** | SHA-256 verified PC backup (`gpt_sda.bin`, `boot_a.img`, `dtbo_a.img`) over 4 KB CRC32 chunks (~20s), exact 4096-byte UFS `sgdisk` slicing (preserving partition 33 `rescue`), optional `128 MiB` FAT32 ESP, and full GPT table inspector |
+| **USB & Safety Gates** | Live ADB, Fastboot, and `VID_0525` USB Gadget Serial telemetry (excludes Bluetooth virtual COM ports), regional `pipa_*` detection, **dynamic Active (Android) ↔ Inactive (Linux) slot targeting**, bootloader unlock check, 20% minimum battery check, and `Already in Android` switch guard |
+| **Backup & Partitioning** | SHA-256 verified PC backup (`gpt_sda.bin`, `boot_<android>.img`, `dtbo_<android>.img`) over 4 KB CRC32 chunks (~20s), exact 4096-byte UFS `sgdisk` slicing (preserving partition 33 `rescue`), optional `128 MiB` FAT32 ESP, and full GPT table inspector |
 | **Provisioning** | Host-to-IANA timezone auto-detection, GNOME auto-login, user/root credentials, optional Wi-Fi pre-configuration via `/etc/pipa-firstboot.env`, and local `.zip`/folder or GitHub release auto-download |
-| **Recovery & UI** | Tabbed recovery tools (**Verify File SHA-256**, **RAM-Test `u-boot-pipa.img`**, **Restore Stock Slot A Backup**, **Uninstall Dual-Boot & Reclaim Storage**), Windows 11 dark DWM caption + Snap Layouts, and resizable live telemetry drawer |
+| **Recovery & UI** | Tabbed recovery tools (**Diagnostics & Slot Mapping**, **Verify File SHA-256**, **RAM-Test `u-boot-pipa.img`**, **Restore Stock Android Backup**, **Uninstall Dual-Boot & Reclaim Storage**), Windows 11 dark DWM caption + Snap Layouts, and resizable live telemetry drawer |
 
 ---
 
 ## Dual-Slot Storage Map
 
-Android remains untouched on **Slot A**, while Fedora Linux boots cleanly from **Slot B**:
+Android remains untouched on your **Active Slot** (`A` or `B`), while Fedora Linux boots cleanly from the **Inactive Slot** (`B` or `A`):
 
 | Partition / Target | Role | Notes |
 | :--- | :--- | :--- |
-| `boot_a`, `dtbo_a` | HyperOS / Android boot | Untouched during Fedora installation |
-| `boot_b`, `dtbo_b` | Fedora Kernel `7.1.7-pipa` | `dtbo_b` cleared cleanly for mainline DTB |
+| `boot_<active>`, `dtbo_<active>` | HyperOS / Android boot | Untouched during Fedora installation |
+| `boot_<inactive>`, `dtbo_<inactive>` | Fedora Kernel `7.1.7-pipa` | `dtbo_<inactive>` cleared cleanly for mainline DTB |
 | `userdata` | Shared Android storage | Shrunk once on initial setup (safe update preserves data) |
 | `esp` (`128 MiB`) | FAT32 U-Boot ESP *(optional)* | 1 MiB LBA aligned |
 | `linux` (`24–180+ GiB`) | Fedora 45 GNOME `ext4` | Expanded & configured automatically on first boot |

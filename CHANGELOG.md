@@ -8,7 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-- Future changes, enhancements, and fixes prior to the next tagged release.
+- **Dynamic Active / Inactive Slot Support:** Automatically detects the active HyperOS Android slot (`_a` or `_b` via ADB `ro.boot.slot_suffix`, probe `dtbo_*_state`, or pre-install Fastboot `current-slot`) and targets the opposite inactive slot for Fedora Linux (`boot_<linux>`, clearing `dtbo_<linux>`) plus dynamic slot override (`Auto | Android: A | Android: B`) in Recovery Tools.
+- Paired dynamic slot switching across `pipa-installer-agent.sh` (`DTBO_*_STATE` + `boot_b`/`dtbo_b` backups), `pipa-switch-to-android`, `PipaDualBootSwitcher.apk`, and `pipa-dualboot.py`.
 
 ---
 

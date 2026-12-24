@@ -11,6 +11,7 @@ use crate::models::{
 };
 use crate::partition::{
     build_firstboot_env, compute_repartition_plan, detect_pc_iana_timezone,
+    resolve_slots_from_signals,
 };
 use crate::release::{
     auto_scan_pc_assets, compute_file_sha256, discover_local_assets, download_file,
@@ -30,6 +31,8 @@ pub struct AppState {
     pub agent_port: Mutex<Option<String>>,
     pub last_probe: Mutex<Option<ProbeInfo>>,
     pub last_backup_dir: Mutex<Option<String>>,
+    pub detected_android_slot: Mutex<Option<String>>,
+    pub manual_android_slot: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -45,8 +48,51 @@ impl AppState {
             agent_port: Mutex::new(None),
             last_probe: Mutex::new(None),
             last_backup_dir: Mutex::new(None),
+            detected_android_slot: Mutex::new(None),
+            manual_android_slot: Mutex::new(None),
         }
     }
+}
+
+fn resolve_app_slots(st: &AppState, runner: &ToolRunner) -> (String, String, String) {
+    if let Some(s) = runner.adb_slot_suffix() {
+        *st.detected_android_slot.lock().unwrap() = Some(s);
+    }
+
+    let detected = st.detected_android_slot.lock().unwrap().clone();
+    let probe = st.last_probe.lock().unwrap().clone();
+    let manual = st.manual_android_slot.lock().unwrap().clone();
+
+    let probe_locked = probe.as_ref().is_some_and(|p| {
+        p.has_linux
+            && ((p.dtbo_a_state.eq_ignore_ascii_case("stock")
+                && p.dtbo_b_state.eq_ignore_ascii_case("empty"))
+                || (p.dtbo_b_state.eq_ignore_ascii_case("stock")
+                    && p.dtbo_a_state.eq_ignore_ascii_case("empty")))
+    });
+
+    let fb_slot = if manual.is_none()
+        && detected.is_none()
+        && !probe_locked
+        && !runner.fastboot_devices().is_empty()
+    {
+        let s = runner.fastboot_getvar("current-slot");
+        let trimmed = s.trim().to_string();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
+    } else {
+        None
+    };
+
+    resolve_slots_from_signals(
+        detected.as_deref(),
+        probe.as_ref(),
+        fb_slot.as_deref(),
+        manual.as_deref(),
+    )
 }
 
 fn emit_log(app: &AppHandle, level: &str, msg: &str) {
@@ -83,11 +129,71 @@ async fn get_device_snapshot(state: State<'_, Arc<AppState>>) -> Result<DeviceSn
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
         let mut runner = ToolRunner::new(st.work_dir.clone());
-        let mut cache = st.fb_cache.lock().map_err(|e| e.to_string())?;
-        Ok(runner.detect_snapshot(&mut cache))
+        let mut snap = {
+            let mut cache = st.fb_cache.lock().map_err(|e| e.to_string())?;
+            runner.detect_snapshot(&mut cache)
+        };
+        if snap.slot_source == "adb" && !snap.android_slot.is_empty() {
+            *st.detected_android_slot.lock().map_err(|e| e.to_string())? =
+                Some(snap.android_slot.clone());
+        }
+        let detected = st
+            .detected_android_slot
+            .lock()
+            .map_err(|e| e.to_string())?
+            .clone();
+        let probe = st.last_probe.lock().map_err(|e| e.to_string())?.clone();
+        let manual = st
+            .manual_android_slot
+            .lock()
+            .map_err(|e| e.to_string())?
+            .clone();
+        let fb_slot = if snap.fastboot_slot.trim().is_empty() {
+            None
+        } else {
+            Some(snap.fastboot_slot.as_str())
+        };
+        let (android_slot, linux_slot, slot_source) = resolve_slots_from_signals(
+            detected.as_deref(),
+            probe.as_ref(),
+            fb_slot,
+            manual.as_deref(),
+        );
+        snap.android_slot = android_slot;
+        snap.linux_slot = linux_slot;
+        snap.slot_source = slot_source;
+        Ok(snap)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn set_android_slot_override(
+    slot: Option<String>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let normalized = match slot {
+        None => None,
+        Some(raw) => {
+            let trimmed = raw.trim().trim_start_matches('_').to_ascii_lowercase();
+            match trimmed.as_str() {
+                "" | "auto" => None,
+                "a" | "b" => Some(trimmed),
+                _ => {
+                    return Err(format!(
+                        "Invalid Android slot '{}': expected 'a', 'b', or 'auto'.",
+                        raw
+                    ));
+                }
+            }
+        }
+    };
+    *state
+        .manual_android_slot
+        .lock()
+        .map_err(|e| e.to_string())? = normalized;
+    Ok(())
 }
 
 #[tauri::command]
@@ -244,6 +350,8 @@ fn connect_or_boot_sync(
         return Err("Platform Tools (adb/fastboot) not found. Click 'Install Tools' in Step 1 first.".into());
     }
 
+    let (_android_slot, mut linux_slot, slot_source) = resolve_app_slots(state, &runner);
+
     if runner.fastboot_devices().is_empty() {
         if !runner.adb_devices().is_empty() {
             emit_progress(app, 25.0, "Rebooting Android tablet into Fastboot...", None, None);
@@ -253,6 +361,11 @@ fn connect_or_boot_sync(
             emit_progress(app, 25.0, "Waiting for Fastboot (hold Vol Down + Power)...", None, None);
         }
         runner.wait_for_fastboot(45)?;
+    }
+
+    if slot_source == "default" {
+        let (_, resolved_linux, _) = resolve_app_slots(state, &runner);
+        linux_slot = resolved_linux;
     }
 
     let boot_str = installer_boot_path
@@ -265,7 +378,7 @@ fn connect_or_boot_sync(
     }
 
     emit_progress(app, 50.0, "Booting RAM-only pipa-installer-boot.img...", None, None);
-    runner.fastboot_boot_ram(&boot_path, true, |lvl, msg| emit_log(app, lvl, msg))?;
+    runner.fastboot_boot_ram(&boot_path, &linux_slot, true, |lvl, msg| emit_log(app, lvl, msg))?;
 
     emit_progress(app, 75.0, "Waiting for USB serial handshake...", None, None);
     let port = runner.wait_for_agent(45)?;
@@ -316,15 +429,22 @@ async fn run_backup(
             }
         };
 
+        let runner = ToolRunner::new(st.work_dir.clone());
+        let (android_slot, _linux_slot, _) = resolve_app_slots(&st, &runner);
+
         let ts = Local::now().format("%Y%m%d-%H%M%S").to_string();
         let bdir = st.work_dir.join("pipa-backups").join(&ts);
         std::fs::create_dir_all(&bdir).map_err(|e| e.to_string())?;
 
         let mut cli = PipaAgentClient::connect(&port)?;
+        let dtbo_target = format!("dtbo_{}", android_slot);
+        let dtbo_file = format!("dtbo_{}.img", android_slot);
+        let boot_target = format!("boot_{}", android_slot);
+        let boot_file = format!("boot_{}.img", android_slot);
         let targets = [
             ("gpt_sda", "gpt_sda.bin", 0.0, 10.0),
-            ("dtbo_a", "dtbo_a.img", 10.0, 30.0),
-            ("boot_a", "boot_a.img", 30.0, 100.0),
+            (dtbo_target.as_str(), dtbo_file.as_str(), 10.0, 30.0),
+            (boot_target.as_str(), boot_file.as_str(), 30.0, 100.0),
         ];
 
         let mut results = Vec::new();
@@ -449,6 +569,8 @@ async fn flash_and_provision(
     let env_text = build_firstboot_env(&cfg)?;
 
     if dry_run {
+        let runner = ToolRunner::new(state.work_dir.clone());
+        let (android_slot, linux_slot, _) = resolve_app_slots(&state, &runner);
         emit_log(&app, "INFO", "[DRY-RUN] Validated /etc/pipa-firstboot.env:");
         for line in env_text.lines() {
             let safe = if line.starts_with("PIPA_PASSWORD=")
@@ -462,7 +584,17 @@ async fn flash_and_provision(
             };
             emit_log(&app, "INFO", &format!("  {}", safe));
         }
-        emit_log(&app, "INFO", "[DRY-RUN] Plan: fastboot verify pipa -> flash boot_b -> flash linux -> erase dtbo_b -> provision -> set_active b -> reboot");
+        emit_log(
+            &app,
+            "INFO",
+            &format!(
+                "[DRY-RUN] Plan: fastboot verify pipa -> flash boot_{} -> flash linux -> erase dtbo_{} -> provision -> set_active {} -> reboot (Android on Slot {} untouched)",
+                linux_slot,
+                linux_slot,
+                linux_slot,
+                android_slot.to_ascii_uppercase()
+            ),
+        );
         emit_progress(&app, 100.0, "Dry-run validation complete (zero writes made).", None, None);
         return Ok(());
     }
@@ -474,6 +606,8 @@ async fn flash_and_provision(
             return Err("Platform Tools missing. Install in Step 1 first.".into());
         }
         runner.check_adb_battery_min(20)?;
+
+        let (mut android_slot, mut linux_slot, slot_source) = resolve_app_slots(&st, &runner);
 
         emit_progress(&app, 5.0, "Extracting boot.img & root.img...", None, None);
         let extract_dir = st.work_dir.join("extracted");
@@ -510,37 +644,66 @@ async fn flash_and_provision(
         runner.verify_pipa_fastboot()?;
         runner.verify_bootloader_unlocked()?;
 
-        emit_progress(&app, 32.0, "Flashing boot_b...", None, None);
-        emit_log(&app, "INFO", "Flashing boot_b...");
-        runner.fastboot_flash("boot_b", &boot_img)?;
-        emit_log(&app, "OK", "Flashed boot_b.");
+        if slot_source == "default" {
+            let (resolved_android, resolved_linux, _) = resolve_app_slots(&st, &runner);
+            android_slot = resolved_android;
+            linux_slot = resolved_linux;
+        }
+
+        if linux_slot == android_slot {
+            return Err(format!(
+                "SAFETY ABORT: Resolved Linux target slot '{}' equals Android slot '{}'.",
+                linux_slot, android_slot
+            ));
+        }
+
+        let boot_part = format!("boot_{}", linux_slot);
+        let dtbo_part = format!("dtbo_{}", linux_slot);
+        let linux_upper = linux_slot.to_ascii_uppercase();
+
+        emit_progress(&app, 32.0, &format!("Flashing {}...", boot_part), None, None);
+        emit_log(&app, "INFO", &format!("Flashing {}...", boot_part));
+        runner.fastboot_flash(&boot_part, &boot_img)?;
+        emit_log(&app, "OK", &format!("Flashed {}.", boot_part));
 
         emit_progress(&app, 48.0, "Flashing linux (root.img — 2-4 min)...", None, None);
         emit_log(&app, "INFO", "Flashing linux (root.img)...");
         runner.fastboot_flash("linux", &root_img)?;
         emit_log(&app, "OK", "Flashed linux.");
 
-        emit_progress(&app, 74.0, "Clearing dtbo_b...", None, None);
-        runner.fastboot_erase("dtbo_b")?;
-        emit_log(&app, "OK", "Erased dtbo_b.");
+        emit_progress(&app, 74.0, &format!("Clearing {}...", dtbo_part), None, None);
+        runner.fastboot_erase(&dtbo_part)?;
+        emit_log(&app, "OK", &format!("Erased {}.", dtbo_part));
 
         if let Some(ib) = &assets.installer_boot_img {
             let ibp = PathBuf::from(&ib.path);
             if ibp.is_file() {
                 emit_progress(&app, 82.0, "Booting installer RAM image to provision account & Wi-Fi...", None, None);
-                runner.fastboot_boot_ram(&ibp, false, |lvl, msg| emit_log(&app, lvl, msg))?;
+                runner.fastboot_boot_ram(&ibp, &linux_slot, false, |lvl, msg| emit_log(&app, lvl, msg))?;
                 let port = runner.wait_for_agent(45)?;
                 let mut cli = PipaAgentClient::connect(&port)?;
                 let res = cli.provision(&env_text)?;
                 emit_log(&app, "OK", &format!("Provisioned /etc/pipa-firstboot.env ({})", res));
                 let _ = cli.reboot("bootloader");
-                emit_progress(&app, 93.0, "Returning to Fastboot to activate Slot B...", None, None);
+                emit_progress(
+                    &app,
+                    93.0,
+                    &format!("Returning to Fastboot to activate Slot {}...", linux_upper),
+                    None,
+                    None,
+                );
                 runner.wait_for_fastboot(45)?;
             }
         }
 
-        emit_progress(&app, 97.0, "Setting Active Slot B & booting Fedora 45 GNOME...", None, None);
-        runner.fastboot_set_active("b")?;
+        emit_progress(
+            &app,
+            97.0,
+            &format!("Setting Active Slot {} & booting Fedora 45 GNOME...", linux_upper),
+            None,
+            None,
+        );
+        runner.fastboot_set_active(&linux_slot)?;
         runner.fastboot_reboot()?;
         emit_progress(&app, 100.0, "Done! Xiaomi Pad 6 is booting Fedora 45 GNOME.", None, None);
         emit_log(&app, "OK", "All done! Welcome to Fedora 45 GNOME on Xiaomi Pad 6.");
@@ -560,25 +723,28 @@ async fn restore_android_slot_a(
         let runner = ToolRunner::new(st.work_dir.clone());
         emit_progress(&app, 12.0, "Checking tablet mode & current slot...", None, None);
 
+        let (mut android_slot, _, slot_source) = resolve_app_slots(&st, &runner);
+
         if runner.fastboot_devices().is_empty()
             && discover_serial_ports(false).is_empty()
             && !runner.adb_devices().is_empty()
         {
-            if let Some(adb) = &runner.adb {
-                let mut cmd = std::process::Command::new(adb);
-                cmd.args(["shell", "getprop", "ro.boot.slot_suffix"]);
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(0x08000000);
-                }
-                if let Ok(out) = cmd.output() {
-                    if String::from_utf8_lossy(&out.stdout).trim().eq_ignore_ascii_case("_a") {
-                        emit_log(&app, "OK", "Tablet is already booted on Android (Slot A).");
-                        emit_progress(&app, 100.0, "Already on Android (Slot A).", None, None);
-                        return Ok("Already on Android (Slot A).".into());
-                    }
-                }
+            if let Some(cur_slot) = runner.adb_slot_suffix() {
+                *st.detected_android_slot.lock().unwrap() = Some(cur_slot.clone());
+                let cur_upper = cur_slot.to_ascii_uppercase();
+                emit_log(
+                    &app,
+                    "OK",
+                    &format!("Tablet is already booted on Android (Slot {}).", cur_upper),
+                );
+                emit_progress(
+                    &app,
+                    100.0,
+                    &format!("Already on Android (Slot {}).", cur_upper),
+                    None,
+                    None,
+                );
+                return Ok(format!("Already on Android (Slot {}).", cur_upper));
             }
         }
 
@@ -600,13 +766,28 @@ async fn restore_android_slot_a(
         emit_progress(&app, 58.0, "Waiting for Fastboot...", None, None);
         runner.wait_for_fastboot(45)?;
         runner.verify_pipa_fastboot()?;
-        emit_progress(&app, 82.0, "Setting active slot to A...", None, None);
-        runner.fastboot_set_active("a")?;
-        emit_progress(&app, 95.0, "Rebooting into HyperOS Android (Slot A)...", None, None);
+        if slot_source == "default" {
+            let (resolved_android, _, _) = resolve_app_slots(&st, &runner);
+            android_slot = resolved_android;
+        }
+        let android_upper = android_slot.to_ascii_uppercase();
+        emit_progress(&app, 82.0, &format!("Setting active slot to {}...", android_upper), None, None);
+        runner.fastboot_set_active(&android_slot)?;
+        emit_progress(
+            &app,
+            95.0,
+            &format!("Rebooting into HyperOS Android (Slot {})...", android_upper),
+            None,
+            None,
+        );
         runner.fastboot_reboot()?;
-        emit_log(&app, "OK", "Switched active slot to A and rebooting into Android.");
-        emit_progress(&app, 100.0, "Switched to Android (Slot A).", None, None);
-        Ok("Switched to Android (Slot A).".into())
+        emit_log(
+            &app,
+            "OK",
+            &format!("Switched active slot to {} and rebooting into Android.", android_upper),
+        );
+        emit_progress(&app, 100.0, &format!("Switched to Android (Slot {}).", android_upper), None, None);
+        Ok(format!("Switched to Android (Slot {}).", android_upper))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -746,9 +927,15 @@ async fn ram_boot_uboot(
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
         let runner = ToolRunner::new(st.work_dir.clone());
+        let (_, mut linux_slot, slot_source) = resolve_app_slots(&st, &runner);
         ensure_fastboot_mode(&app, &st, &runner, 45)?;
         runner.verify_pipa_fastboot()?;
         runner.verify_bootloader_unlocked()?;
+
+        if slot_source == "default" {
+            let (_, resolved_linux, _) = resolve_app_slots(&st, &runner);
+            linux_slot = resolved_linux;
+        }
 
         let fname = p
             .file_name()
@@ -761,7 +948,7 @@ async fn ram_boot_uboot(
             None,
             None,
         );
-        runner.fastboot_boot_ram(&p, false, |lvl, msg| emit_log(&app, lvl, msg))?;
+        runner.fastboot_boot_ram(&p, &linux_slot, false, |lvl, msg| emit_log(&app, lvl, msg))?;
         emit_log(&app, "OK", &format!("RAM-booted {} cleanly.", fname));
         emit_progress(&app, 100.0, &format!("RAM-booted {}.", fname), None, None);
         Ok(format!("RAM-booted {} cleanly.", fname))
@@ -780,38 +967,78 @@ async fn restore_stock_boot_backup(
     if !bdir.is_dir() {
         return Err(format!("Backup directory not found: {}", backup_dir));
     }
-    let boot_a = bdir.join("boot_a.img");
-    let dtbo_a = bdir.join("dtbo_a.img");
-    if !boot_a.is_file() {
-        return Err(format!("Missing boot_a.img in {}", bdir.display()));
-    }
-    if !dtbo_a.is_file() {
-        return Err(format!("Missing dtbo_a.img in {}", bdir.display()));
-    }
 
     let st = state.inner().clone();
     tokio::task::spawn_blocking(move || {
         let runner = ToolRunner::new(st.work_dir.clone());
+        let (android_slot, _, _) = resolve_app_slots(&st, &runner);
+
+        let (target_slot, boot_img, dtbo_img) = {
+            let candidates = [android_slot.as_str(), "a", "b"];
+            let mut found = None;
+            for cand in candidates {
+                let b = bdir.join(format!("boot_{}.img", cand));
+                let d = bdir.join(format!("dtbo_{}.img", cand));
+                if b.is_file() && d.is_file() {
+                    found = Some((cand.to_string(), b, d));
+                    break;
+                }
+            }
+            found.ok_or_else(|| {
+                format!(
+                    "Missing matching boot_<slot>.img & dtbo_<slot>.img (checked boot_{0}.img/dtbo_{0}.img, boot_a.img/dtbo_a.img, boot_b.img/dtbo_b.img) in {1}",
+                    android_slot,
+                    bdir.display()
+                )
+            })?
+        };
+
         ensure_fastboot_mode(&app, &st, &runner, 45)?;
         runner.verify_pipa_fastboot()?;
         runner.verify_bootloader_unlocked()?;
 
-        emit_progress(&app, 50.0, "Flashing boot_a from backup...", None, None);
-        emit_log(&app, "INFO", &format!("Flashing boot_a ({})...", boot_a.display()));
-        runner.fastboot_flash("boot_a", &boot_a)?;
-        emit_log(&app, "OK", "Restored boot_a.");
+        let boot_part = format!("boot_{}", target_slot);
+        let dtbo_part = format!("dtbo_{}", target_slot);
+        let target_upper = target_slot.to_ascii_uppercase();
 
-        emit_progress(&app, 75.0, "Flashing dtbo_a from backup...", None, None);
-        emit_log(&app, "INFO", &format!("Flashing dtbo_a ({})...", dtbo_a.display()));
-        runner.fastboot_flash("dtbo_a", &dtbo_a)?;
-        emit_log(&app, "OK", "Restored dtbo_a.");
+        emit_progress(&app, 50.0, &format!("Flashing {} from backup...", boot_part), None, None);
+        emit_log(&app, "INFO", &format!("Flashing {} ({})...", boot_part, boot_img.display()));
+        runner.fastboot_flash(&boot_part, &boot_img)?;
+        emit_log(&app, "OK", &format!("Restored {}.", boot_part));
 
-        emit_progress(&app, 92.0, "Setting active slot A & rebooting...", None, None);
-        runner.fastboot_set_active("a")?;
+        emit_progress(&app, 75.0, &format!("Flashing {} from backup...", dtbo_part), None, None);
+        emit_log(&app, "INFO", &format!("Flashing {} ({})...", dtbo_part, dtbo_img.display()));
+        runner.fastboot_flash(&dtbo_part, &dtbo_img)?;
+        emit_log(&app, "OK", &format!("Restored {}.", dtbo_part));
+
+        emit_progress(
+            &app,
+            92.0,
+            &format!("Setting active slot {} & rebooting...", target_upper),
+            None,
+            None,
+        );
+        runner.fastboot_set_active(&target_slot)?;
         runner.fastboot_reboot()?;
-        emit_log(&app, "OK", "Restored stock boot_a + dtbo_a and rebooting into Slot A.");
-        emit_progress(&app, 100.0, "Restored stock boot_a & dtbo_a (Slot A).", None, None);
-        Ok("Restored stock boot_a and dtbo_a, set active slot A, and rebooting.".into())
+        emit_log(
+            &app,
+            "OK",
+            &format!(
+                "Restored stock {} + {} and rebooting into Slot {}.",
+                boot_part, dtbo_part, target_upper
+            ),
+        );
+        emit_progress(
+            &app,
+            100.0,
+            &format!("Restored stock {} & {} (Slot {}).", boot_part, dtbo_part, target_upper),
+            None,
+            None,
+        );
+        Ok(format!(
+            "Restored stock {} and {}, set active slot {}, and rebooting.",
+            boot_part, dtbo_part, target_upper
+        ))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -837,6 +1064,8 @@ async fn remove_dualboot_reclaim_storage(
         if runner.fastboot.is_none() {
             return Err("Platform Tools (fastboot) not found. Install in Step 1 first.".into());
         }
+
+        let (mut android_slot, mut linux_slot, slot_source) = resolve_app_slots(&st, &runner);
 
         let mut agent_port: Option<String> = None;
         if let Some(cur) = st.agent_port.lock().unwrap().clone() {
@@ -887,6 +1116,12 @@ async fn remove_dualboot_reclaim_storage(
             runner.verify_pipa_fastboot()?;
             runner.verify_bootloader_unlocked()?;
 
+            if slot_source == "default" {
+                let (resolved_android, resolved_linux, _) = resolve_app_slots(&st, &runner);
+                android_slot = resolved_android;
+                linux_slot = resolved_linux;
+            }
+
             let boot_str = installer_boot_path
                 .as_deref()
                 .map(str::trim)
@@ -906,7 +1141,9 @@ async fn remove_dualboot_reclaim_storage(
                 None,
                 None,
             );
-            runner.fastboot_boot_ram(&boot_path, true, |lvl, msg| emit_log(&app, lvl, msg))?;
+            runner.fastboot_boot_ram(&boot_path, &linux_slot, true, |lvl, msg| {
+                emit_log(&app, lvl, msg)
+            })?;
             emit_progress(&app, 50.0, "Waiting for USB serial handshake...", None, None);
             agent_port = Some(runner.wait_for_agent(45)?);
         }
@@ -933,13 +1170,23 @@ async fn remove_dualboot_reclaim_storage(
 
         runner.wait_for_fastboot(45)?;
         runner.verify_pipa_fastboot()?;
-        emit_progress(&app, 92.0, "Setting active slot A & rebooting...", None, None);
-        runner.fastboot_set_active("a")?;
+        let android_upper = android_slot.to_ascii_uppercase();
+        emit_progress(
+            &app,
+            92.0,
+            &format!("Setting active slot {} & rebooting...", android_upper),
+            None,
+            None,
+        );
+        runner.fastboot_set_active(&android_slot)?;
         runner.fastboot_reboot()?;
         emit_log(
             &app,
             "OK",
-            "Dual-boot removed, stock layout restored, rebooting into Android (Slot A).",
+            &format!(
+                "Dual-boot removed, stock layout restored, rebooting into Android (Slot {}).",
+                android_upper
+            ),
         );
         emit_progress(
             &app,
@@ -1005,6 +1252,7 @@ pub fn run() {
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_device_snapshot,
+            set_android_slot_override,
             get_pc_timezone,
             scan_local_assets,
             query_latest_release,

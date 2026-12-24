@@ -56,11 +56,20 @@ export function StepDeviceRelease({
       warn: Boolean(snapshot.driverWarning),
       status: snapshot.fastbootSerial ? "Ready" : snapshot.driverWarning ? "No Driver" : "Offline",
       value: snapshot.fastbootSerial
-        ? `${snapshot.fastbootSerial} · Slot ${(snapshot.fastbootSlot || "?").toUpperCase()}${
-            snapshot.fastbootUnlocked !== null
-              ? ` · ${snapshot.fastbootUnlocked ? "Unlocked" : "Locked"}`
-              : ""
-          }`
+        ? (() => {
+            const fbSlot = snapshot.fastbootSlot.toLowerCase();
+            const slotText =
+              fbSlot === "a" || fbSlot === "b"
+                ? `Slot ${fbSlot.toUpperCase()} (${
+                    fbSlot === (snapshot.androidSlot || "a").toLowerCase() ? "Android" : "Linux"
+                  })`
+                : "Slot ?";
+            return `${snapshot.fastbootSerial} · ${slotText}${
+              snapshot.fastbootUnlocked !== null
+                ? ` · ${snapshot.fastbootUnlocked ? "Unlocked" : "Locked"}`
+                : ""
+            }`;
+          })()
         : snapshot.driverWarning || "Hold Vol Down + Power for Fastboot",
     },
     {

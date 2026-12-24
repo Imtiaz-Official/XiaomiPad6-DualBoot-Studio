@@ -9,6 +9,8 @@ interface Props {
   skipBackup: boolean;
   busy: boolean;
   hasInstallerBoot: boolean;
+  androidSlot?: string;
+  linuxSlot?: string;
   onToggleSkipBackup: (val: boolean) => void;
   onProbe: () => void;
   onRunBackup: () => void;
@@ -21,10 +23,17 @@ export function StepBackup({
   skipBackup,
   busy,
   hasInstallerBoot,
+  androidSlot = "a",
+  linuxSlot = "b",
   onToggleSkipBackup,
   onProbe,
   onRunBackup,
 }: Props) {
+  const aSlot = (androidSlot || "a").toLowerCase();
+  const lSlot = (linuxSlot || (aSlot === "a" ? "b" : "a")).toLowerCase();
+  const aUpper = aSlot.toUpperCase();
+  const lUpper = lSlot.toUpperCase();
+
   return (
     <div className="space-y-4">
       {/* Step 2.1: Read-Only UFS Probe */}
@@ -36,7 +45,8 @@ export function StepBackup({
               1. Boot RAM Installer & Probe UFS
             </h3>
             <p className="text-xs text-[#9CA3AF] leading-relaxed">
-              Verifies the Xiaomi Pad 6 target, boots the temporary RAM installer on Slot B leaving Android Slot A untouched, and reads the UFS partition table.
+              Verifies the Xiaomi Pad 6 target, boots the temporary RAM installer on Slot {lUpper}{" "}
+              leaving Android Slot {aUpper} untouched, and reads the UFS partition table.
             </p>
           </div>
           <button
@@ -80,10 +90,22 @@ export function StepBackup({
 
             <div className="border-t border-[#1F232C] px-3 py-2 text-[11px] font-mono text-[#6B7280] flex flex-wrap gap-x-5 gap-y-1">
               <span>
-                boot_a <span className="text-[#9CA3AF]">{probe.bootADev}</span>
+                boot_{aSlot} (Android){" "}
+                <span className="text-[#9CA3AF]">
+                  {aSlot === "b" ? probe.bootBDev : probe.bootADev}
+                </span>
               </span>
               <span>
-                dtbo_a <span className="text-[#9CA3AF]">{probe.dtboADev}</span>
+                dtbo_{aSlot}{" "}
+                <span className="text-[#9CA3AF]">
+                  {aSlot === "b" ? probe.dtboBDev : probe.dtboADev}
+                </span>
+              </span>
+              <span>
+                boot_{lSlot} (Linux){" "}
+                <span className="text-[#9CA3AF]">
+                  {lSlot === "b" ? probe.bootBDev : probe.bootADev}
+                </span>
               </span>
               <span>
                 userdata <span className="text-[#9CA3AF]">{probe.userdataDev}</span>
@@ -112,7 +134,7 @@ export function StepBackup({
               2. SHA-256 Partition Backup
             </h3>
             <p className="text-xs text-[#9CA3AF] leading-relaxed">
-              Streams the partition table, device tree overlay, and Android boot image to your PC over CRC32-verified 4 KB chunks.
+              Streams the partition table (<code className="font-mono text-[#E5E7EB]">gpt_sda.bin</code>), active Android boot (<code className="font-mono text-[#E5E7EB]">boot_{aSlot}.img</code>), and device tree overlay (<code className="font-mono text-[#E5E7EB]">dtbo_{aSlot}.img</code>) to your PC over CRC32-verified 4 KB chunks.
             </p>
           </div>
           <button
@@ -166,7 +188,7 @@ export function StepBackup({
           <div className="bg-[#0D0F13] border border-[#1C2029] rounded-lg px-3.5 py-2.5 text-xs text-[#9CA3AF]">
             {skipBackup
               ? "Backup skipped by user confirmation."
-              : "Recommended before any repartition or Slot B modification."}
+              : `Recommended before any repartition or Slot ${lUpper} modification.`}
           </div>
         )}
       </section>

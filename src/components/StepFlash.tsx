@@ -28,6 +28,10 @@ export function StepFlash({
   const [showPass, setShowPass] = useState(false);
   const hasFedora = Boolean(assets.fedoraArchive || (assets.bootImg && assets.rootImg));
   const hasBackup = Boolean(backup || skipBackup);
+  const aSlot = (snapshot.androidSlot || "a").toLowerCase();
+  const lSlot = (snapshot.linuxSlot || "b").toLowerCase();
+  const aUpper = aSlot.toUpperCase();
+  const lUpper = lSlot.toUpperCase();
 
   const checks = [
     {
@@ -68,9 +72,15 @@ export function StepFlash({
     <div className="space-y-4">
       <section className="bg-[#13161C] border border-[#222630] rounded-xl p-5 space-y-4">
         <div>
-          <h3 className="text-sm font-semibold text-[#F3F4F6]">Pre-Flight Verification</h3>
+          <h3 className="text-sm font-semibold text-[#F3F4F6]">
+            Pre-Flight Verification · Target Slot {lUpper}
+          </h3>
           <p className="text-xs text-[#9CA3AF] mt-0.5">
-            Flashes <code className="font-mono text-[#E5E7EB]">boot_b</code> + <code className="font-mono text-[#E5E7EB]">linux</code>, clears <code className="font-mono text-[#E5E7EB]">dtbo_b</code>, writes <code className="font-mono text-[#E5E7EB]">/etc/pipa-firstboot.env</code>, activates Slot B, and boots Fedora Linux. Android Slot A stays untouched.
+            Flashes <code className="font-mono text-[#E5E7EB]">boot_{lSlot}</code> +{" "}
+            <code className="font-mono text-[#E5E7EB]">linux</code>, clears{" "}
+            <code className="font-mono text-[#E5E7EB]">dtbo_{lSlot}</code>, writes{" "}
+            <code className="font-mono text-[#E5E7EB]">/etc/pipa-firstboot.env</code>, activates
+            Slot {lUpper}, and boots Fedora Linux. Android Slot {aUpper} stays untouched.
           </p>
         </div>
 

@@ -23,6 +23,8 @@ export interface ProbeInfo {
   linuxDev: string;
   espDev: string;
   hasLinux: boolean;
+  dtboAState: string;
+  dtboBState: string;
   partitions: PartitionEntry[];
 }
 
@@ -92,6 +94,9 @@ export interface DeviceSnapshot {
   fastbootProduct: string;
   fastbootSlot: string;
   fastbootUnlocked: boolean | null;
+  androidSlot: string;
+  linuxSlot: string;
+  slotSource: string;
   serialPort: string;
   driverWarning: string;
   adbPath: string | null;

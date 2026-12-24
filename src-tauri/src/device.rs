@@ -1,5 +1,7 @@
 use crate::models::DeviceSnapshot;
-use crate::partition::{assert_product_is_pipa, is_pipa_identifier};
+use crate::partition::{
+    assert_product_is_pipa, is_pipa_identifier, opposite_slot, resolve_slots_from_signals,
+};
 use crate::release::download_file;
 use crate::serial::{discover_serial_ports, PipaAgentClient};
 use regex::Regex;
@@ -235,6 +237,22 @@ impl ToolRunner {
         None
     }
 
+    pub fn adb_slot_suffix(&self) -> Option<String> {
+        let adb = self.adb.as_ref()?;
+        let out = run_hidden(adb, &["shell", "getprop", "ro.boot.slot_suffix"]).ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let raw = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .trim_start_matches('_')
+            .to_ascii_lowercase();
+        match raw.as_str() {
+            "a" | "b" => Some(raw),
+            _ => None,
+        }
+    }
+
     pub fn fastboot_devices(&self) -> Vec<String> {
         let Some(fb) = &self.fastboot else {
             return Vec::new();
@@ -314,9 +332,13 @@ impl ToolRunner {
         fb_cache: &mut HashMap<String, (String, String, Option<bool>)>,
     ) -> DeviceSnapshot {
         self.refresh_tools();
+        let (def_android, def_linux, def_source) = resolve_slots_from_signals(None, None, None, None);
         let mut snap = DeviceSnapshot {
             mode: "none".into(),
             adb_state: "none".into(),
+            android_slot: def_android,
+            linux_slot: def_linux,
+            slot_source: def_source,
             adb_path: self.adb.clone(),
             fastboot_path: self.fastboot.clone(),
             headline: "No tablet detected".into(),
@@ -356,6 +378,16 @@ impl ToolRunner {
                 snap.hint = "Disconnect non-pipa devices before proceeding.".into();
             } else {
                 snap.mode = "fastboot".into();
+                let fb_slot_opt = if slot.trim().is_empty() {
+                    None
+                } else {
+                    Some(slot.as_str())
+                };
+                let (android_slot, linux_slot, slot_source) =
+                    resolve_slots_from_signals(None, None, fb_slot_opt, None);
+                snap.android_slot = android_slot;
+                snap.linux_slot = linux_slot;
+                snap.slot_source = slot_source;
                 let slot_txt = if slot.is_empty() {
                     String::new()
                 } else {
@@ -405,6 +437,12 @@ impl ToolRunner {
                 } else {
                     snap.mode = "adb".into();
                     snap.battery_pct = self.adb_battery_pct();
+                    let adb_slot_opt = self.adb_slot_suffix();
+                    let (android_slot, linux_slot, slot_source) =
+                        resolve_slots_from_signals(adb_slot_opt.as_deref(), None, None, None);
+                    snap.android_slot = android_slot;
+                    snap.linux_slot = linux_slot;
+                    snap.slot_source = slot_source;
                     snap.headline = format!("Android ADB · Pad 6 ({})", ser);
                     let bat_str = snap
                         .battery_pct
@@ -510,10 +548,31 @@ impl ToolRunner {
         Ok(())
     }
 
-    pub fn fastboot_boot_ram<F>(&self, boot_img: &Path, allow_erase_dtbo_b: bool, mut log: F) -> Result<(), String>
+    pub fn fastboot_boot_ram<F>(
+        &self,
+        boot_img: &Path,
+        target_slot: &str,
+        allow_erase_target_dtbo: bool,
+        mut log: F,
+    ) -> Result<(), String>
     where
         F: FnMut(&str, &str),
     {
+        let trimmed_target = target_slot
+            .trim()
+            .trim_start_matches('_')
+            .to_ascii_lowercase();
+        let target = if trimmed_target.is_empty() {
+            "b".to_string()
+        } else if trimmed_target == "a" || trimmed_target == "b" {
+            trimmed_target
+        } else {
+            return Err(format!(
+                "Invalid target slot '{}': expected 'a' or 'b'.",
+                target_slot
+            ));
+        };
+
         let fb = self.fastboot.as_ref().ok_or("fastboot not found")?;
         let slot = self.verify_pipa_fastboot()?;
         log(
@@ -523,19 +582,29 @@ impl ToolRunner {
                 if slot.is_empty() { "?" } else { &slot }
             ),
         );
-        if !slot.is_empty() && !slot.eq_ignore_ascii_case("b") {
+
+        let current_norm = slot.trim().trim_start_matches('_').to_ascii_lowercase();
+        let target_upper = target.to_ascii_uppercase();
+        let android_upper = opposite_slot(&target).to_ascii_uppercase();
+        if !current_norm.is_empty() && current_norm != target {
             log(
                 "INFO",
                 &format!(
-                    "Switching temporarily from Slot '{}' to Slot B for mainline RAM boot (Slot A Android untouched)...",
-                    slot
+                    "Switching temporarily from Slot '{}' to Slot {} for mainline RAM boot (Slot {} untouched)...",
+                    slot, target_upper, android_upper
                 ),
             );
-            self.fastboot_set_active("b")?;
+            self.fastboot_set_active(&target)?;
         }
 
         let img_str = boot_img.to_string_lossy().to_string();
-        log("INFO", &format!("Booting RAM-only {}...", boot_img.file_name().unwrap_or_default().to_string_lossy()));
+        log(
+            "INFO",
+            &format!(
+                "Booting RAM-only {}...",
+                boot_img.file_name().unwrap_or_default().to_string_lossy()
+            ),
+        );
         let out = run_hidden(fb, &["boot", &img_str])?;
         if !out.status.success() {
             return Err(format!(
@@ -544,7 +613,8 @@ impl ToolRunner {
             ));
         }
 
-        if allow_erase_dtbo_b {
+        if allow_erase_target_dtbo {
+            let dtbo_part = format!("dtbo_{}", target);
             let t0 = Instant::now();
             while t0.elapsed() < Duration::from_secs(11) {
                 if !discover_serial_ports(false).is_empty() {
@@ -554,9 +624,15 @@ impl ToolRunner {
                     && !self.fastboot_devices().is_empty()
                     && !self.fastboot_getvar("product").is_empty()
                 {
-                    log("WARN", "Stock dtbo_b prevented mainline boot; clearing dtbo_b (Slot B only) & retrying...");
-                    self.fastboot_erase("dtbo_b")?;
-                    self.fastboot_set_active("b")?;
+                    log(
+                        "WARN",
+                        &format!(
+                            "Stock {} prevented mainline boot; clearing {} (Slot {} only) & retrying...",
+                            dtbo_part, dtbo_part, target_upper
+                        ),
+                    );
+                    self.fastboot_erase(&dtbo_part)?;
+                    self.fastboot_set_active(&target)?;
                     let out2 = run_hidden(fb, &["boot", &img_str])?;
                     if !out2.status.success() {
                         return Err(format!(

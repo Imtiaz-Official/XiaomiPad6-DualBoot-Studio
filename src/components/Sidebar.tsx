@@ -6,7 +6,7 @@ export const STEPS = [
   { title: "Safety Backup", sub: "SHA-256 GPT, boot & dtbo", icon: ShieldCheck },
   { title: "Partition Studio", sub: "Android vs Fedora sizing", icon: HardDrive },
   { title: "Fedora Account", sub: "User, timezone & Wi-Fi", icon: UserCog },
-  { title: "Flash & Boot", sub: "Provision & launch Slot B", icon: Sparkles },
+  { title: "Flash & Boot", sub: "Provision & launch Linux", icon: Sparkles },
 ];
 
 interface Props {
@@ -152,19 +152,28 @@ export function Sidebar({
             </button>
           )}
 
-          <button
-            onClick={onRestoreAndroid}
-            disabled={busy || snapshot.mode === "adb"}
-            title={
-              snapshot.mode === "adb"
-                ? "Tablet is already booted in Android (ADB active)"
-                : "Switch active boot slot back to Slot A (Android)"
-            }
-            className="w-full py-1.5 px-2.5 rounded-md bg-transparent hover:bg-[#161922] border border-[#1F232C] text-[11.5px] font-medium text-[#9CA3AF] hover:text-[#F3F4F6] flex items-center justify-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" />
-            {snapshot.mode === "adb" ? "Already in Android" : "Switch to Android"}
-          </button>
+          {(() => {
+            const androidSlotUpper = (snapshot.androidSlot || "a").toUpperCase();
+            return (
+              <button
+                onClick={onRestoreAndroid}
+                disabled={busy || snapshot.mode === "adb"}
+                title={
+                  snapshot.mode === "adb"
+                    ? `Already in Android (Slot ${androidSlotUpper})`
+                    : `Switch active boot slot back to Slot ${androidSlotUpper} (Android)`
+                }
+                className="w-full py-1.5 px-2.5 rounded-md bg-transparent hover:bg-[#161922] border border-[#1F232C] text-[11.5px] font-medium text-[#9CA3AF] hover:text-[#F3F4F6] flex items-center justify-center gap-1.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3 shrink-0" />
+                <span className="truncate">
+                  {snapshot.mode === "adb"
+                    ? `Already in Android (Slot ${androidSlotUpper})`
+                    : `Switch to Android (Slot ${androidSlotUpper})`}
+                </span>
+              </button>
+            );
+          })()}
 
           <button
             onClick={onOpenRecovery}

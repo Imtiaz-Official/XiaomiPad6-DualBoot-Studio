@@ -37,6 +37,9 @@ const INITIAL_SNAPSHOT: DeviceSnapshot = {
   fastbootProduct: "",
   fastbootSlot: "",
   fastbootUnlocked: null,
+  androidSlot: "a",
+  linuxSlot: "b",
+  slotSource: "default",
   serialPort: "",
   driverWarning: "",
   adbPath: null,
@@ -297,8 +300,10 @@ export function App() {
       });
       setProbe(newProbe);
       setSkipRepart(true);
+      const aUpper = (snapshot.androidSlot || "a").toUpperCase();
+      const lUpper = (snapshot.linuxSlot || "b").toUpperCase();
       await showAlert(
-        "Repartition complete! Next, click 'Switch to Android' once so Android formats the smaller userdata cleanly, then continue to Steps 4 & 5.",
+        `Repartition complete! Next, click 'Switch to Android (Slot ${aUpper})' once so Android formats the smaller userdata cleanly, then continue to Steps 4 & 5 (targets Slot ${lUpper}).`,
         "Repartition Complete",
         "success"
       );
@@ -306,9 +311,13 @@ export function App() {
 
   const handleFlash = async (dryRun: boolean) => {
     if (!dryRun) {
+      const aSlot = (snapshot.androidSlot || "a").toLowerCase();
+      const lSlot = (snapshot.linuxSlot || "b").toLowerCase();
+      const aUpper = aSlot.toUpperCase();
+      const lUpper = lSlot.toUpperCase();
       const ok = await showConfirm(
-        "Flash Fedora 45 GNOME to Slot B (boot_b + linux + erase dtbo_b) and reboot into Fedora?\n\nYour Android Slot A (boot_a + dtbo_a) will NOT be modified.",
-        "Confirm Slot B Flash",
+        `Flash Fedora 45 GNOME to Slot ${lUpper} (boot_${lSlot} + linux + erase dtbo_${lSlot}) and reboot into Fedora?\n\nYour Android Slot ${aUpper} (boot_${aSlot} + dtbo_${aSlot}) will NOT be modified.`,
+        `Confirm Slot ${lUpper} Flash`,
         "warning",
         "Flash & Boot"
       );
@@ -335,17 +344,18 @@ export function App() {
   };
 
   const handleRestoreAndroid = async () => {
+    const aUpper = (snapshot.androidSlot || "a").toUpperCase();
     if (snapshot.mode === "adb") {
       await showAlert(
-        "Your Xiaomi Pad 6 is already booted into Android (ADB connected on Slot A).",
+        `Your Xiaomi Pad 6 is already booted into Android (ADB connected on Slot ${aUpper}).`,
         "Already on Android",
         "info"
       );
       return;
     }
     const ok = await showConfirm(
-      "Switch active boot slot back to Slot A (Android / HyperOS) and reboot?",
-      "Switch to Android (Slot A)",
+      `Switch active boot slot back to Slot ${aUpper} (Android / HyperOS) and reboot?`,
+      `Switch to Android (Slot ${aUpper})`,
       "info",
       "Switch & Reboot"
     );
@@ -353,6 +363,21 @@ export function App() {
     await runAction(async () => {
       const msgText = await invoke<string>("restore_android_slot_a");
       pushLog("OK", msgText);
+    });
+  };
+
+  const handleSetSlotOverride = async (slot: string | null) => {
+    await runAction(async () => {
+      await invoke("set_android_slot_override", { slot });
+      pushLog(
+        "INFO",
+        slot
+          ? `Android slot override set to Slot ${slot.toUpperCase()} (Linux -> Slot ${
+              slot === "a" ? "B" : "A"
+            }).`
+          : "Android slot detection set to Auto."
+      );
+      await pollDevice(true);
     });
   };
 
@@ -401,11 +426,13 @@ export function App() {
       if (typeof sel !== "string") return;
       targetDir = sel;
     }
+    const aSlot = (snapshot.androidSlot || "a").toLowerCase();
+    const aUpper = aSlot.toUpperCase();
     const ok = await showConfirm(
-      `Restore stock boot_a and dtbo_a from:\n${targetDir}\n\nMake sure the tablet is in Fastboot or ADB mode.`,
+      `Restore stock boot_${aSlot} and dtbo_${aSlot} (or matching backed-up slot image) from:\n${targetDir}\n\nMake sure the tablet is in Fastboot or ADB mode.`,
       "Confirm Stock Boot Restore",
       "warning",
-      "Restore Slot A"
+      `Restore Slot ${aUpper}`
     );
     if (!ok) return;
     await runAction(async () => {
@@ -513,6 +540,8 @@ export function App() {
                   skipBackup={skipBackup}
                   busy={busy}
                   hasInstallerBoot={Boolean(assets.installerBootImg)}
+                  androidSlot={snapshot.androidSlot}
+                  linuxSlot={snapshot.linuxSlot}
                   onToggleSkipBackup={setSkipBackup}
                   onProbe={handleProbe}
                   onRunBackup={handleBackup}
@@ -641,6 +670,7 @@ export function App() {
         onRestoreBackup={handleRestoreBackup}
         onRemoveDualBoot={handleRemoveDualBoot}
         onInstallTools={handleInstallTools}
+        onSetSlotOverride={handleSetSlotOverride}
       />
 
       <GptTableModal
